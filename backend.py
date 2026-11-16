@@ -24924,7 +24924,7 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
     # ── Unidades ─────────────────────────────────────────────────────────────
     # Mesmas colunas da tela de performance por unidade, na mesma ordem: quem
     # recebe o PDF e abre o sistema depois tem de reconhecer a mesma tabela.
-    linhas = [["Unidade", "Líquido", "Meta", "% meta", "Projeção",
+    linhas = [["Unidade", "Líquido", "Meta", "% meta", "Projeção", "% proj.",
                "Devolução", "Margem", "Peças", "R$/peça"]]
     visiveis = [u for u in unidades
                 if normalize_whitespace(u.get("unitName")) or float(u.get("revenueNet") or 0)]
@@ -24936,6 +24936,9 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
             brl(meta_u) if meta_u else "—",
             _pdf_num(u.get('goalAttainmentPct'), 1) if meta_u else "—",
             brl(u.get("projectedRevenue")),
+            # % projetado: o número que diz se a unidade fecha o mês na meta.
+            # Cada unidade projeta pelo próprio calendário (feriado local).
+            _pdf_num(u.get('projectedGoalAttainmentPct'), 1) if meta_u else "—",
             f"{brl(u.get('returnsValue'))}  ({_pdf_num(u.get('returnRatioPct'), 1)})",
             _pdf_num(u.get('marginValue'), 2, 'x'),
             f"{int(float(u.get('qtySold') or 0)):,}".replace(",", "."),
@@ -24947,6 +24950,7 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
         "TOTAL", brl(liquido), brl(meta) if meta else "—",
         _pdf_num(s.get('goalAttainmentPct'), 1) if meta else "—",
         brl(projecao),
+        _pdf_num(s.get('projectedGoalAttainmentPct'), 1) if meta else "—",
         f"{brl(s.get('returnsValue'))}  ({_pdf_num(s.get('returnRatioPct'), 1)})",
         _pdf_num(s.get('marginAverage'), 2, 'x'),
         f"{int(float(s.get('qtySold') or 0)):,}".replace(",", "."),
@@ -24954,14 +24958,16 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
     ])
 
     t_un = Table(linhas, repeatRows=1,
-                 colWidths=[70, 68, 68, 40, 68, 85, 40, 44, 52])
+                 colWidths=[62, 64, 64, 37, 64, 38, 80, 36, 40, 50])
     estilo_un = [
         ("BACKGROUND", (0, 0), (-1, 0), _PDF_AZUL),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#eef4fa")),
-        ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
         ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
         ("GRID", (0, 0), (-1, -1), 0.3, _PDF_LINHA),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -24972,6 +24978,8 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
     for i, u in enumerate(sorted(visiveis, key=lambda x: -float(x.get("revenueNet") or 0)), start=1):
         estilo_un.append(("TEXTCOLOR", (3, i), (3, i),
                           _pdf_cor_farol((u.get("farol") or {}).get("goalAttainment"))))
+        estilo_un.append(("TEXTCOLOR", (5, i), (5, i),
+                          _pdf_cor_farol((u.get("farol") or {}).get("projectedAttainment"))))
     t_un.setStyle(TableStyle(estilo_un))
     elementos += [Paragraph("Por unidade", secao), t_un]
 
