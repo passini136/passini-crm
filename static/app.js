@@ -23988,7 +23988,7 @@ function cotLinhaAberta(q) {
             <input id="cot-v-${q.id}" inputmode="decimal" placeholder="Ex.: 850,00"
                    value="${escapeHtml(det.valor ?? (q.approxValue ?? ""))}" oninput="cotDet(${q.id},'valor',this.value)"></label>
           <label>O que o cliente pediu ${s.abrindoMotivo === q.id
-              ? '<strong style="color:var(--bad)">— obrigatório para registrar a perda</strong>'
+              ? '<strong style="color:var(--bad)">— obrigatório para registrar a perda. Em "Outro", escreva aqui também o motivo</strong>'
               : (q.itemHint ? "✔" : "(opcional)")}
             <input id="cot-p-${q.id}"
                    placeholder="Código da peça, marca pedida, o que faltou…"

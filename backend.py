@@ -28543,6 +28543,10 @@ COTACAO_CANAIS = {"WHATSAPP", "TELEFONE", "BALCAO"}
 COTACAO_MOTIVOS = {
     "PRECO": "Preço", "MARCA": "Marca", "FALTA": "Falta",
     "PRAZO": "Prazo", "CREDITO": "Crédito", "COMPROU_OUTRO": "Comprou em outro",
+    # Perda que não cabe nos motivos acima (ex.: o dono do carro não voltou à
+    # oficina). O motivo de verdade vai escrito na observação — por isso o
+    # desfecho com OUTRO exige texto que explique, não só a peça.
+    "OUTRO": "Outro",
 }
 # Retorno no bloco ativo da manhã (MEC 2.0: 8h40 às 9h20)
 COTACAO_HORA_RETORNO = "08:40"
@@ -29282,6 +29286,10 @@ def desfecho_cotacao(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], p
     # A checagem é no SERVIDOR porque a tela pode ser contornada. Dois
     # caracteres é o piso: barra o Enter vazio sem obrigar ninguém a escrever
     # redação com o cliente esperando.
+    if status == "NAO_FECHOU" and motivo == "OUTRO" and len(peca.strip()) < 10:
+        return 400, {"error": "Motivo 'Outro': escreva na observação a peça e o que "
+                              "aconteceu (ex.: \"amortecedor Gol — cliente final não "
+                              "voltou na oficina\")."}
     if status == "NAO_FECHOU" and len(peca.strip()) < 2:
         return 400, {"error": "Escreva o que o cliente pediu (código, peça ou "
                               "marca) antes de registrar a perda. Sem isso o "
