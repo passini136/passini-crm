@@ -64,7 +64,7 @@ _SUMMARY_CACHE_TTL_OPEN   = 30    # 30s para mês corrente
 def _summary_cache_key(company_id: int, competence: str, filters: dict) -> str:
     import json
     relevant = {k: v for k, v in (filters or {}).items() if k in ("unit_name", "seller_name", "city_name", "allowed_units")}
-    return f"{company_id}:{competence}:{json.dumps(relevant, sort_keys=True)}"
+    return f"{company_id}:{competence}:{today_in_brazil().isoformat()}:{json.dumps(relevant, sort_keys=True)}"
 
 def _cached_single_competence_summary(conn, company_id, competence, filters=None):
     """Wraps single_competence_summary com cache por competência fechada."""
@@ -16374,6 +16374,9 @@ _DASHBOARD_CACHE_MAX = 400
 def _dashboard_cache_key(company_id: int, filters: dict[str, str | None]) -> tuple:
     # A competência efetiva vem de competence_end/competence_start (ver
     # selected_primary_competence); competence_start vazio significa "mais recente".
+    # O dia entra na chave: dias úteis decorridos, projeção e "ontem" mudam à
+    # meia-noite mesmo sem importação nova. Sem isso o painel ficava preso no
+    # cálculo do dia anterior (ex.: 14/19 em vez de 15/19) até alguém importar.
     return (
         company_id,
         normalize_whitespace(filters.get("competence_start")),
@@ -16382,6 +16385,7 @@ def _dashboard_cache_key(company_id: int, filters: dict[str, str | None]) -> tup
         normalize_whitespace(filters.get("seller_name")),
         normalize_whitespace(filters.get("city_name")),
         tuple(sorted(normalize_unit_list(filters.get("allowed_units")))),
+        today_in_brazil().isoformat(),
     )
 
 
