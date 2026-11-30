@@ -71,10 +71,14 @@ PERGUNTAS = [
     {
         "codigo": "P7", "tela": 6, "tipo": "aberta",
         "titulo": "Que promoção funcionaria melhor na sua unidade?",
-        "ajuda": "Diga como seria a promoção, em que peça, e por que funciona aí. "
-                 "Exemplos: desconto por quantidade, combo das peças do mesmo serviço, "
-                 "item da semana com preço fechado, leve 3 pague 2, preço especial para "
-                 "oficina cadastrada.",
+        "ajuda": "Em 2027 a promoção é do Comercial de cada unidade, e promover é mais "
+                 "do que baixar preço: pode ser dar destaque a uma linha ou marca que "
+                 "gira bem aqui, ou abrir espaço para uma que ainda não vendemos e tem "
+                 "potencial. Diga o que promover, para quem, e por que funciona aqui. "
+                 "Exemplos: combo das peças do mesmo serviço, marca em destaque na "
+                 "semana, linha que o cliente nem sabe que temos, kit de manutenção, "
+                 "item da semana com preço fechado, condição especial para oficina "
+                 "cadastrada.",
         "min_escolhas": 0, "max_escolhas": 3,
         "texto_label": "Escreva aqui a promoção que você propõe",
         "texto_obrigatorio": 1, "texto_min_chars": 80,
