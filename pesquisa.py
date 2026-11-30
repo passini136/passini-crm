@@ -305,8 +305,14 @@ def seed_frotas(conn: sqlite3.Connection, company_id: int,
         proprios = {r["frota"]: r for r in bruto.get(unidade, [])}
         itens: list[dict[str, Any]] = []
         vistos: set[str] = set()
+        cotas = dict(getattr(conteudo, "COTA_POR_LINHA", {"L": 45, "MP": 25}))
+        usados = {"L": 0, "MP": 0}
         for registro in base:
             nome = registro["frota"]
+            categoria = "L" if conteudo.classificar_linha(nome) == "L" else "MP"
+            if usados[categoria] >= cotas.get(categoria, 45):
+                continue
+            usados[categoria] += 1
             # Na lista herdada os números de referência são os da PRÓPRIA
             # unidade quando ela já vendeu a frota; se nunca vendeu, ficam
             # vazios — melhor nulo do que número de outra unidade.
@@ -323,15 +329,22 @@ def seed_frotas(conn: sqlite3.Connection, company_id: int,
                           "origem": ""})
             vistos.add(nome)
 
-        conn.execute("DELETE FROM survey_frota WHERE survey_id = ? AND unidade = ?",
-                     (sid, unidade))
+        # Atualiza no lugar em vez de apagar e recriar: o id da frota é o que a
+        # resposta do vendedor guarda. Apagar a lista para recarregá-la deixaria
+        # toda resposta já dada apontando para id que não existe mais.
         for ordem, item in enumerate(itens, 1):
             ref = item["ref"] or {}
             conn.execute(
                 """INSERT INTO survey_frota
                      (survey_id, unidade, frota, linha, ordem, rank_radar, receita_ref,
                       qtd_ref, solicitacoes_ref, cobertura_ref, origem_lista)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(survey_id, unidade, frota) DO UPDATE SET
+                     linha=excluded.linha, ordem=excluded.ordem,
+                     rank_radar=excluded.rank_radar, receita_ref=excluded.receita_ref,
+                     qtd_ref=excluded.qtd_ref, solicitacoes_ref=excluded.solicitacoes_ref,
+                     cobertura_ref=excluded.cobertura_ref,
+                     origem_lista=excluded.origem_lista""",
                 (sid, unidade, item["frota"],
                  conteudo.classificar_linha(item["frota"]), ordem,
                  ref.get("rank") if ref else None,
@@ -341,7 +354,20 @@ def seed_frotas(conn: sqlite3.Connection, company_id: int,
                  ref.get("cobertura") if ref else None,
                  item.get("origem", "")),
             )
+        # Frota que saiu da lista: some junto com o que apontava para ela, senão
+        # fica resposta órfã que a consolidação conta e não sabe nomear.
+        nomes = [i["frota"] for i in itens]
+        marcas = ",".join("?" * len(nomes))
+        saindo = [r[0] for r in conn.execute(
+            f"SELECT id FROM survey_frota WHERE survey_id = ? AND unidade = ?"
+            f" AND frota NOT IN ({marcas})", [sid, unidade, *nomes])]
+        for fid in saindo:
+            conn.execute("DELETE FROM survey_answer_frota WHERE survey_frota_id = ?", (fid,))
+            conn.execute("DELETE FROM survey_answer_mix WHERE survey_frota_id = ?", (fid,))
+            conn.execute("DELETE FROM survey_frota WHERE id = ?", (fid,))
         resultado[unidade] = len(itens)
+        if saindo:
+            resultado[unidade + " (saíram)"] = len(saindo)
     conn.commit()
     return resultado
 

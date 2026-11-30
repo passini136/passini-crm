@@ -67,29 +67,23 @@ PERGUNTAS = [
     },
     {
         "codigo": "P6", "tela": 6, "tipo": "aberta",
-        "titulo": "O que o Marketing pode fazer em 2027 para te ajudar a vender mais?",
-        "ajuda": "Descreva uma ação concreta: o que fazer, para quem e onde. Quanto "
-                 "mais específico, maior a chance de sair do papel. Pense no que falta "
-                 "no seu dia a dia — material para mostrar ao cliente, divulgação para "
-                 "a oficina, divulgação para o consumidor final, presença nas redes, "
-                 "campanha de uma linha, anúncio dos itens encalhados, oferta de "
-                 "manutenção para quem já comprou.",
+        "titulo": "O que o Marketing pode fazer para te ajudar a vender mais?",
+        "ajuda": "Diga uma ação concreta: o que fazer, para quem e onde. Coisas que "
+                 "costumam faltar: material para mostrar ao cliente, divulgação para a "
+                 "oficina, anúncio de peça parada, oferta para quem já comprou.",
         "min_escolhas": 1, "max_escolhas": 1,
-        "texto_label": "Sua sugestão para o Marketing",
+        "texto_label": "Escreva aqui a sua sugestão para o Marketing",
         "texto_obrigatorio": 1, "texto_min_chars": 80,
     },
     {
         "codigo": "P7", "tela": 6, "tipo": "aberta",
-        "titulo": "Qual modelo de promoção funcionaria melhor na sua unidade?",
-        "ajuda": "Descreva a mecânica, em qual tipo de peça ou linha ela deveria rodar "
-                 "e por que funciona aí. Exemplos só para referência, não precisa "
-                 "escolher nenhum: desconto por quantidade, combo de peças que se "
-                 "completam, item âncora da semana com preço fechado, leve 3 pague 2, "
-                 "entrega garantida acima de um valor, bônus para a próxima compra, "
-                 "preço especial para oficina cadastrada, campanha de uma linha por "
-                 "quinzena.",
+        "titulo": "Que promoção funcionaria melhor na sua unidade?",
+        "ajuda": "Diga como seria a promoção, em que peça, e por que funciona aí. "
+                 "Exemplos: desconto por quantidade, combo das peças do mesmo serviço, "
+                 "item da semana com preço fechado, leve 3 pague 2, preço especial para "
+                 "oficina cadastrada.",
         "min_escolhas": 0, "max_escolhas": 3,
-        "texto_label": "O modelo de promoção que você propõe",
+        "texto_label": "Escreva aqui a promoção que você propõe",
         "texto_obrigatorio": 1, "texto_min_chars": 80,
     },
 ]
@@ -318,6 +312,13 @@ FROTAS_LOCAIS = {
         "JEEP RENEGADE",
     ],
 }
+
+# Cota por linha. Sem isso a lista é só por receita, e na Matriz os 50 primeiros
+# lugares são todos caminhão: o vendedor que atende carro lá busca ONIX e não
+# acha, porque o Onix da Matriz fica abaixo do 50º em receita. Leve e pesada
+# deixam de disputar a mesma vaga — cada uma tem a sua.
+COTA_POR_LINHA = {"L": 45, "MP": 25}
+
 
 # Classificação de linha. Decide quais tipos de peça aparecem no ajuste da P2:
 # frota L esconde os tipos marcados só_pesada; M e P mostram.
