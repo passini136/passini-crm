@@ -8233,13 +8233,14 @@ function rodizioAviso() {
 
 const PESQ_LINHAS = { L: "Linha leve", M: "Linha média e VUC", P: "Linha pesada" };
 
-async function loadPesquisa(silencioso) {
+async function loadPesquisa(silencioso, unidade) {
   if (!silencioso) {
     state.ui.loading.pesquisa = true;
     requestRender();
   }
   try {
-    const dados = await api("/api/crm/pesquisa/estado", { timeoutMs: 30000 });
+    const q = unidade ? `?unidade=${encodeURIComponent(unidade)}` : "";
+    const dados = await api(`/api/crm/pesquisa/estado${q}`, { timeoutMs: 30000 });
     state.pesquisa = dados;
     state.pesquisa.ui = {
       tela: 1, etapa: "base", frotaIdx: 0, erro: "", pendencias: [], salvando: false,
@@ -8895,8 +8896,15 @@ function pesquisaView() {
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
         <h2 style="margin:0">${escapeHtml(p.pesquisa?.titulo || "Pesquisa")}</h2>
         <div class="text-small" style="color:var(--muted)">
-          ${escapeHtml(p.unidade || "")}${p.pesquisa?.fechaEm ? ` · responda até ${escapeHtml(p.pesquisa.fechaEm)}` : ""}</div>
+          ${p.podeAdministrar && (p.unidades || []).length
+            ? `<select onchange="loadPesquisa(true, this.value)" style="font:inherit">
+                 ${(p.unidades || []).map((u) => `<option value="${escapeHtml(u)}" ${u === p.unidade ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+               </select>`
+            : escapeHtml(p.unidade || "")}${p.pesquisa?.fechaEm ? ` · responda até ${escapeHtml(p.pesquisa.fechaEm)}` : ""}</div>
       </div>
+      ${p.pesquisa?.status !== "aberta" ? `<div class="message" style="margin:10px 0">
+        Pesquisa em rascunho: você está navegando para conferir. Enviar e salvar
+        só funciona depois de abrir a janela de resposta.</div>` : ""}
       ${pesqBarra(ui.tela)}
       ${corpo}
       ${pesqRodape()}

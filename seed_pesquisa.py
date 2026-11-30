@@ -70,6 +70,8 @@ def main() -> int:
     ap.add_argument("--fechar", action="store_true", help="encerra a pesquisa")
     ap.add_argument("--fecha", default="", help="data limite, formato AAAA-MM-DD")
     ap.add_argument("--company", type=int, default=0, help="id da empresa")
+    ap.add_argument("--limpar-resposta", default="",
+                    help="apaga a resposta de quem o nome casar (teste antes de abrir)")
     ap.add_argument("--sem-frotas", action="store_true",
                     help="atualiza só perguntas e opções, sem tocar nas listas de frota")
     args = ap.parse_args()
@@ -111,6 +113,25 @@ def main() -> int:
                 return 1
             company_id = linha["id"]
             print(f"empresa: {linha['name']} (id {company_id})")
+
+        if args.limpar_resposta:
+            alvo = args.limpar_resposta.strip().upper()
+            linhas = conn.execute(
+                "SELECT r.id, r.person_name, r.person_key FROM survey_response r"
+                " JOIN survey s ON s.id = r.survey_id"
+                " WHERE s.company_id = ? AND s.codigo = ?",
+                (company_id, pesquisa.conteudo.PESQUISA_CODIGO)).fetchall()
+            achados = [l for l in linhas
+                       if alvo in (l["person_name"] or "").upper()
+                       or alvo in (l["person_key"] or "").upper()]
+            if not achados:
+                print(f"nenhuma resposta casou com \"{args.limpar_resposta}\"")
+            for l in achados:
+                for tabela in ("survey_answer", "survey_answer_frota", "survey_answer_mix"):
+                    conn.execute(f"DELETE FROM {tabela} WHERE response_id = ?", (l["id"],))
+                conn.execute("DELETE FROM survey_response WHERE id = ?", (l["id"],))
+                print(f"resposta apagada: {l['person_name']} ({l['person_key']})")
+            conn.commit()
 
         resumo = pesquisa.seed_estrutura(conn, company_id)
         print(f"perguntas: {resumo['perguntas']} | tipos de peça: {resumo['tipos_peca']}"

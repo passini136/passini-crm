@@ -433,11 +433,22 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
             if r["texto_livre"]:
                 rascunho["textos"][codigo] = r["texto_livre"]
 
+    # Quem administra pode olhar a lista de qualquer unidade. Serve para
+    # conferir as 6 listas antes de abrir, e para o diretor, cujo cadastro não
+    # tem unidade base — sem isso a tela 1 vinha vazia para ele.
+    unidades = []
+    if ctx.get("pode_administrar"):
+        unidades = [r[0] for r in conn.execute(
+            "SELECT DISTINCT unidade FROM survey_frota WHERE survey_id = ?"
+            " ORDER BY unidade", (sid,))]
+
     return {
         "disponivel": True,
         "pesquisa": {"titulo": pesquisa["titulo"], "periodo": pesquisa["periodo"],
                      "status": pesquisa["status"], "fechaEm": pesquisa["fecha_em"]},
         "unidade": unidade,
+        "podeAdministrar": bool(ctx.get("pode_administrar")),
+        "unidades": unidades,
         "perguntas": perguntas,
         "opcoes": opcoes,
         "frotas": frotas,
@@ -670,6 +681,9 @@ def rota(conn: sqlite3.Connection, ctx: dict[str, Any], metodo: str, path: str,
          dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     try:
         if metodo == "GET" and path == "/api/crm/pesquisa/estado":
+            escolhida = str((dados or {}).get("unidade") or "").strip().upper()
+            if escolhida and ctx.get("pode_administrar"):
+                ctx = dict(ctx, unidade=escolhida)
             return 200, estado(conn, ctx)
         if metodo == "POST" and path == "/api/crm/pesquisa/rascunho":
             return salvar(conn, ctx, dados, finalizar=False)
