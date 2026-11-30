@@ -228,6 +228,20 @@ def seed_estrutura(conn: sqlite3.Connection, company_id: int) -> dict[str, int]:
                 "INSERT INTO survey_option_alfa (option_id, item_group, item_type,"
                 " item_subgroup) VALUES (?,?,?,?)", (oid, grp, tipo, sub))
 
+    # Opção que saiu do conteúdo precisa sair do banco, senão continua aparecendo
+    # na tela e contando na consolidação. O que apontava para ela vai junto.
+    vivos = [t[0] for t in conteudo.TIPOS_PECA]
+    marcas = ",".join("?" * len(vivos))
+    mortos = [r[0] for r in conn.execute(
+        f"SELECT id FROM survey_option WHERE survey_id = ? AND escopo = 'P2'"
+        f" AND codigo NOT IN ({marcas})", [sid, *vivos])]
+    for oid in mortos:
+        conn.execute("DELETE FROM survey_option_alfa WHERE option_id = ?", (oid,))
+        conn.execute("DELETE FROM survey_answer WHERE option_id = ?", (oid,))
+        conn.execute("DELETE FROM survey_option WHERE id = ?", (oid,))
+    # O mix por frota deixou de existir: a pergunta virou um ranking único.
+    conn.execute("DELETE FROM survey_answer_mix")
+
     for escopo, lista in (("P3", conteudo.OPCOES_P3), ("P4", conteudo.OPCOES_P4),
                           ("P5", conteudo.OPCOES_P5), ("P6_TAG", conteudo.ETIQUETAS_P6)):
         for i, label in enumerate(lista, 1):
@@ -430,9 +444,8 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
         (sid, unidade))]
 
     resposta = _resposta(conn, sid, ctx["person_key"])
-    rascunho: dict[str, Any] = {"p1": [], "mixBase": [], "mixFrota": {},
-                                "p3": [], "p4": [], "p5": [], "p6": [], "p7": [],
-                                "textos": {}, "finalizado": False}
+    rascunho: dict[str, Any] = {"p1": [], "p2": [], "p3": [], "p4": [], "p5": [],
+                                "p6": [], "p7": [], "textos": {}, "finalizado": False}
     if resposta is not None:
         rid = resposta["id"]
         rascunho["finalizado"] = bool(resposta["finalizado_em"])
@@ -440,14 +453,6 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
                           for r in conn.execute(
                               "SELECT survey_frota_id, frota_texto FROM survey_answer_frota"
                               " WHERE response_id = ? ORDER BY posicao", (rid,))]
-        for r in conn.execute(
-                "SELECT escopo, survey_frota_id, option_id FROM survey_answer_mix"
-                " WHERE response_id = ?", (rid,)):
-            if r["escopo"] == "base":
-                rascunho["mixBase"].append(r["option_id"])
-            else:
-                chave = str(r["survey_frota_id"])
-                rascunho["mixFrota"].setdefault(chave, []).append(r["option_id"])
         for r in conn.execute(
                 "SELECT question_code, option_id, posicao, texto_livre FROM survey_answer"
                 " WHERE response_id = ? ORDER BY question_code, posicao", (rid,)):
@@ -528,10 +533,6 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
     rid = resposta["id"]
 
     frotas_ok = _frotas_validas(conn, sid, unidade)
-    tipos_ok = _opcoes_validas(conn, sid, "P2")
-    tipos_universais = {r[0] for r in conn.execute(
-        "SELECT id FROM survey_option WHERE survey_id = ? AND escopo = 'P2'"
-        " AND universal = 1", (sid,))}
 
     if "p1" in dados:
         conn.execute("DELETE FROM survey_answer_frota WHERE response_id = ?", (rid,))
@@ -554,33 +555,8 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
             else:
                 posicao -= 1
 
-    if "mixBase" in dados:
-        conn.execute("DELETE FROM survey_answer_mix WHERE response_id = ? AND"
-                     " escopo = 'base'", (rid,))
-        for oid in _lista_ints(dados.get("mixBase"), tipos_ok, 15):
-            conn.execute(
-                "INSERT INTO survey_answer_mix (response_id, escopo, survey_frota_id,"
-                " option_id) VALUES (?, 'base', NULL, ?)", (rid, oid))
-
-    if "mixFrota" in dados:
-        conn.execute("DELETE FROM survey_answer_mix WHERE response_id = ? AND"
-                     " escopo = 'frota'", (rid,))
-        for chave, lista in (dados.get("mixFrota") or {}).items():
-            try:
-                fid = int(chave)
-            except (TypeError, ValueError):
-                continue
-            if fid not in frotas_ok:
-                continue
-            # universal não repete por frota: ele já valeu no mix base.
-            for oid in _lista_ints(lista, tipos_ok - tipos_universais, 15):
-                conn.execute(
-                    "INSERT INTO survey_answer_mix (response_id, escopo,"
-                    " survey_frota_id, option_id) VALUES (?, 'frota', ?, ?)",
-                    (rid, fid, oid))
-
     textos = dados.get("textos") or {}
-    for codigo in ("P3", "P4", "P5", "P6", "P7"):
+    for codigo in ("P2", "P3", "P4", "P5", "P6", "P7"):
         chave = codigo.lower()
         tem_opcoes = chave in dados
         tem_texto = chave in textos
@@ -589,7 +565,7 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
         conn.execute("DELETE FROM survey_answer WHERE response_id = ? AND"
                      " question_code = ?", (rid, codigo))
         escopo = {"P6": "P6_TAG", "P7": "P2"}.get(codigo, codigo)
-        limite = {"P3": 5, "P4": 3, "P5": 3, "P6": 1, "P7": 3}[codigo]
+        limite = {"P2": 10, "P3": 5, "P4": 3, "P5": 3, "P6": 1, "P7": 3}[codigo]
         for posicao, oid in enumerate(
                 _lista_ints(dados.get(chave), _opcoes_validas(conn, sid, escopo), limite), 1):
             conn.execute(
@@ -633,24 +609,7 @@ def validar(conn: sqlite3.Connection, sid: int, rid: int) -> list[str]:
         faltas.append(f"escolher pelo menos {minimo_p1} frotas na pergunta 1"
                       f" (você marcou {len(frotas)})")
 
-    base = conn.execute("SELECT COUNT(*) FROM survey_answer_mix WHERE response_id = ?"
-                        " AND escopo = 'base'", (rid,)).fetchone()[0]
-    minimo_base = regras.get("P2A", {"min_escolhas": 5})["min_escolhas"]
-    if base < minimo_base:
-        faltas.append(f"marcar pelo menos {minimo_base} tipos de peça no seu mix base")
-
-    minimo_frota = regras.get("P2B", {"min_escolhas": 3})["min_escolhas"]
-    por_frota = {r[0]: r[1] for r in conn.execute(
-        "SELECT survey_frota_id, COUNT(*) FROM survey_answer_mix WHERE response_id = ?"
-        " AND escopo = 'frota' GROUP BY survey_frota_id", (rid,))}
-    sem_mix = [f for f in frotas if f and por_frota.get(f, 0) < minimo_frota]
-    if sem_mix:
-        nomes = [r[0] for r in conn.execute(
-            "SELECT frota FROM survey_frota WHERE id IN (%s)"
-            % ",".join("?" * len(sem_mix)), sem_mix)]
-        faltas.append("confirmar o mix de peças de: " + ", ".join(nomes))
-
-    for codigo in ("P3", "P4", "P5", "P6", "P7"):
+    for codigo in ("P2", "P3", "P4", "P5", "P6", "P7"):
         regra = regras.get(codigo)
         if regra is None:
             continue
@@ -658,8 +617,8 @@ def validar(conn: sqlite3.Connection, sid: int, rid: int) -> list[str]:
             "SELECT COUNT(*) FROM survey_answer WHERE response_id = ? AND"
             " question_code = ? AND option_id IS NOT NULL", (rid, codigo)).fetchone()[0]
         if escolhas < regra["min_escolhas"]:
-            faltas.append(f"escolher {regra['min_escolhas']} opções na pergunta"
-                          f" {codigo[1]}")
+            faltas.append(f"escolher pelo menos {regra['min_escolhas']} opções na"
+                          f" pergunta {codigo[1]} (você marcou {escolhas})")
         if regra["texto_obrigatorio"]:
             linha = conn.execute(
                 "SELECT texto_livre FROM survey_answer WHERE response_id = ? AND"

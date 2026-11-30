@@ -8216,22 +8216,21 @@ function rodizioAviso() {
 /* ───────────────────────────────────────────────────────────────────────────
  * PESQUISA DE PRIORIDADES 2027
  *
- * Três decisões de usabilidade que explicam o formato desta tela:
+ * Três decisões que explicam o formato:
  *
- * 1. NADA DE ARRASTAR E SOLTAR. Clicar na opção à esquerda joga ela na próxima
- *    posição da lista à direita; lá cada linha tem ↑ ↓ ×. Quem responde atende
- *    balcão e muitos usam celular — arrastar trava.
+ * 1. TUDO É A MESMA MECÂNICA. Frotas, peças, ações da unidade, rotina e
+ *    desenvolvimento: clica na grade, entra numerado na lista ao lado, setas
+ *    reordenam. Uma mecânica só para aprender, nenhuma tela especial.
  * 2. A BUSCA E OS TEXTOS NÃO CHAMAM render(). render() troca o innerHTML
- *    inteiro e mata o campo em foco (já aconteceu com o toast expirando no meio
- *    da digitação). A busca filtra escondendo linha por linha no DOM, e o
- *    contador de caracteres é escrito direto no elemento.
- * 3. O VENDEDOR NÃO VÊ RECEITA NEM COBERTURA DA FROTA. O dado existe no banco
- *    (congelado em survey_frota) mas serve para confrontar a resposta depois.
- *    Mostrar na hora de responder contaminaria a percepção, que é o que a
- *    pesquisa está medindo.
+ *    inteiro e mata o campo em foco. A busca filtra no DOM e o contador de
+ *    caracteres é escrito direto no elemento.
+ * 3. O VENDEDOR NÃO VÊ RECEITA NEM COBERTURA DA FROTA. O dado está congelado
+ *    em survey_frota para confrontar a resposta depois; mostrar na hora
+ *    contaminaria a percepção, que é o que a pesquisa mede.
  * ─────────────────────────────────────────────────────────────────────────── */
 
-const PESQ_LINHAS = { L: "Linha leve", M: "Linha média e VUC", P: "Linha pesada" };
+const PESQ_LINHAS = { L: "Carros e utilitários", M: "VUC e caminhão leve", P: "Caminhão pesado" };
+const PESQ_TELAS = { 1: "P1", 2: "P2", 3: "P3", 4: "P4", 5: "P5" };
 
 async function loadPesquisa(silencioso, unidade) {
   if (!silencioso) {
@@ -8242,16 +8241,12 @@ async function loadPesquisa(silencioso, unidade) {
     const q = unidade ? `?unidade=${encodeURIComponent(unidade)}` : "";
     const dados = await api(`/api/crm/pesquisa/estado${q}`, { timeoutMs: 30000 });
     state.pesquisa = dados;
-    state.pesquisa.ui = {
-      tela: 1, etapa: "base", frotaIdx: 0, erro: "", pendencias: [], salvando: false,
-    };
+    state.pesquisa.ui = { tela: 1, busca: "", erro: "", pendencias: [], salvando: false };
     const r = dados.rascunho || {};
     state.pesquisa.resp = {
       p1: (r.p1 || []).map((x) => ({ frotaId: x.frotaId || null, frotaTexto: x.frotaTexto || "" })),
-      mixBase: r.mixBase || [],
-      mixFrota: r.mixFrota || {},
-      p3: r.p3 || [], p4: r.p4 || [], p5: r.p5 || [], p6: r.p6 || [], p7: r.p7 || [],
-      textos: r.textos || {},
+      p2: r.p2 || [], p3: r.p3 || [], p4: r.p4 || [], p5: r.p5 || [],
+      p6: r.p6 || [], p7: r.p7 || [], textos: r.textos || {},
     };
   } catch (e) {
     state.pesquisa = { error: e.message };
@@ -8267,21 +8262,17 @@ function pesqNomeFrota(nome) {
     .replace(/^MERCEDES BENZ /, "MB ")
     .replace(/^CHEVROLET /, "GM ");
 }
-
 function pesqPergunta(codigo) {
   return (state.pesquisa?.perguntas || []).find((p) => p.codigo === codigo) || {};
 }
-
 function pesqOpcoes(escopo) {
   return (state.pesquisa?.opcoes || {})[escopo] || [];
 }
-
 function pesqFrotasEscolhidas() {
   const mapa = new Map((state.pesquisa?.frotas || []).map((f) => [f.id, f]));
   return (state.pesquisa?.resp?.p1 || []).map((item) => ({
     ...item,
     nome: item.frotaId ? pesqNomeFrota(mapa.get(item.frotaId)?.frota || "") : item.frotaTexto,
-    linha: item.frotaId ? (mapa.get(item.frotaId)?.linha || "L") : "L",
   }));
 }
 
@@ -8291,12 +8282,11 @@ function pesqAddFrota(id) {
   const max = pesqPergunta("P1").max_escolhas || 10;
   if (resp.p1.some((x) => x.frotaId === id)) return;
   if (resp.p1.length >= max) {
-    state.pesquisa.ui.erro = `Você já escolheu ${max} frotas. Tire uma antes de incluir outra.`;
-    requestRender();
-    return;
+    state.pesquisa.ui.erro = `Você já escolheu ${max}. Tire uma antes de incluir outra.`;
+  } else {
+    resp.p1.push({ frotaId: id, frotaTexto: "" });
+    state.pesquisa.ui.erro = "";
   }
-  resp.p1.push({ frotaId: id, frotaTexto: "" });
-  state.pesquisa.ui.erro = "";
   requestRender();
 }
 
@@ -8307,11 +8297,9 @@ function pesqAddFrotaLivre() {
   const resp = state.pesquisa.resp;
   const livres = resp.p1.filter((x) => !x.frotaId).length;
   const max = pesqPergunta("P1").max_escolhas || 10;
-  if (livres >= 2) {
-    state.pesquisa.ui.erro = "Dá para incluir no máximo 2 frotas de fora da lista.";
-  } else if (resp.p1.length >= max) {
-    state.pesquisa.ui.erro = `Você já escolheu ${max} frotas.`;
-  } else {
+  if (livres >= 2) state.pesquisa.ui.erro = "Dá para incluir no máximo 2 frotas de fora da lista.";
+  else if (resp.p1.length >= max) state.pesquisa.ui.erro = `Você já escolheu ${max} frotas.`;
+  else {
     resp.p1.push({ frotaId: null, frotaTexto: texto.toUpperCase() });
     state.pesquisa.ui.erro = "";
   }
@@ -8319,16 +8307,9 @@ function pesqAddFrotaLivre() {
 }
 
 function pesqRemoveFrota(idx) {
-  const resp = state.pesquisa.resp;
-  const removida = resp.p1[idx];
-  resp.p1.splice(idx, 1);
-  if (removida?.frotaId) delete resp.mixFrota[String(removida.frotaId)];
-  if (state.pesquisa.ui.frotaIdx >= resp.p1.length) {
-    state.pesquisa.ui.frotaIdx = Math.max(0, resp.p1.length - 1);
-  }
+  state.pesquisa.resp.p1.splice(idx, 1);
   requestRender();
 }
-
 function pesqMoveFrota(idx, dir) {
   const lista = state.pesquisa.resp.p1;
   const destino = idx + dir;
@@ -8336,120 +8317,34 @@ function pesqMoveFrota(idx, dir) {
   [lista[idx], lista[destino]] = [lista[destino], lista[idx]];
   requestRender();
 }
-
 function pesqFiltrar(valor) {
-  // Sem render: render destruiria o foco do campo de busca a cada letra.
+  // Sem render: ele destruiria o foco do campo a cada letra digitada.
+  state.pesquisa.ui.busca = valor;
   const termo = String(valor || "").trim().toUpperCase();
   document.querySelectorAll("[data-frota-nome]").forEach((el) => {
-    const nome = el.getAttribute("data-frota-nome") || "";
-    el.style.display = !termo || nome.includes(termo) ? "" : "none";
+    el.style.display = !termo || el.getAttribute("data-frota-nome").includes(termo) ? "" : "none";
   });
   document.querySelectorAll("[data-frota-grupo]").forEach((grupo) => {
-    const visiveis = grupo.querySelectorAll("[data-frota-nome]:not([style*='none'])").length;
+    const visiveis = [...grupo.querySelectorAll("[data-frota-nome]")]
+      .filter((el) => el.style.display !== "none").length;
     grupo.style.display = visiveis ? "" : "none";
   });
 }
-
-function pesqToggleTipo(id) {
-  const ui = state.pesquisa.ui;
-  const resp = state.pesquisa.resp;
-  if (ui.etapa === "base") {
-    const max = pesqPergunta("P2A").max_escolhas || 15;
-    const pos = resp.mixBase.indexOf(id);
-    if (pos >= 0) resp.mixBase.splice(pos, 1);
-    else if (resp.mixBase.length >= max) {
-      ui.erro = `O mix base aceita até ${max} tipos.`;
-    } else resp.mixBase.push(id);
-  } else {
-    const frota = pesqFrotasEscolhidas()[ui.frotaIdx];
-    if (!frota?.frotaId) return;
-    const chave = String(frota.frotaId);
-    const atual = resp.mixFrota[chave] || pesqMixBaseSemUniversal();
-    const max = pesqPergunta("P2B").max_escolhas || 15;
-    const pos = atual.indexOf(id);
-    const novo = atual.slice();
-    if (pos >= 0) novo.splice(pos, 1);
-    else if (novo.length >= max) {
-      ui.erro = `Cada frota aceita até ${max} tipos.`;
-      requestRender();
-      return;
-    } else novo.push(id);
-    resp.mixFrota[chave] = novo;
-  }
-  requestRender();
-}
-
-function pesqMixBaseSemUniversal() {
-  const universais = new Set(pesqOpcoes("P2").filter((o) => o.universal).map((o) => o.id));
-  return (state.pesquisa.resp.mixBase || []).filter((id) => !universais.has(id));
-}
-
-function pesqMixDaFrotaAtual() {
-  const frota = pesqFrotasEscolhidas()[state.pesquisa.ui.frotaIdx];
-  if (!frota?.frotaId) return [];
-  const chave = String(frota.frotaId);
-  const resp = state.pesquisa.resp;
-  if (!(chave in resp.mixFrota)) resp.mixFrota[chave] = pesqMixBaseSemUniversal();
-  return resp.mixFrota[chave];
-}
-
-function pesqConfirmarFrota() {
-  pesqMixDaFrotaAtual();
-  pesqProximaFrota();
-}
-
-function pesqIgualAnterior() {
-  const ui = state.pesquisa.ui;
-  const escolhidas = pesqFrotasEscolhidas();
-  const anterior = escolhidas[ui.frotaIdx - 1];
-  const atual = escolhidas[ui.frotaIdx];
-  if (!anterior?.frotaId || !atual?.frotaId) return;
-  state.pesquisa.resp.mixFrota[String(atual.frotaId)] =
-    (state.pesquisa.resp.mixFrota[String(anterior.frotaId)] || []).slice();
-  pesqProximaFrota();
-}
-
-function pesqAplicarRestantes() {
-  const ui = state.pesquisa.ui;
-  const escolhidas = pesqFrotasEscolhidas();
-  const base = pesqMixDaFrotaAtual().slice();
-  escolhidas.slice(ui.frotaIdx + 1).forEach((f) => {
-    if (f.frotaId) state.pesquisa.resp.mixFrota[String(f.frotaId)] = base.slice();
-  });
-  ui.frotaIdx = escolhidas.length - 1;
-  ui.erro = "";
-  pesqSalvar(true);
-  requestRender();
-}
-
-function pesqProximaFrota() {
-  const ui = state.pesquisa.ui;
-  const total = pesqFrotasEscolhidas().length;
-  ui.erro = "";
-  if (ui.frotaIdx + 1 < total) ui.frotaIdx += 1;
-  else pesqAvancar();
-  requestRender();
-}
-
 function pesqAddOpcao(codigo, id) {
-  const resp = state.pesquisa.resp;
-  const lista = resp[codigo.toLowerCase()];
+  const lista = state.pesquisa.resp[codigo.toLowerCase()];
   const max = pesqPergunta(codigo).max_escolhas || 5;
   if (lista.includes(id)) return;
-  if (lista.length >= max) {
-    state.pesquisa.ui.erro = `Essa pergunta aceita ${max} escolha(s). Tire uma antes.`;
-  } else {
+  if (lista.length >= max) state.pesquisa.ui.erro = `Essa pergunta aceita ${max}. Tire uma antes.`;
+  else {
     lista.push(id);
     state.pesquisa.ui.erro = "";
   }
   requestRender();
 }
-
 function pesqRemoveOpcao(codigo, idx) {
   state.pesquisa.resp[codigo.toLowerCase()].splice(idx, 1);
   requestRender();
 }
-
 function pesqMoveOpcao(codigo, idx, dir) {
   const lista = state.pesquisa.resp[codigo.toLowerCase()];
   const destino = idx + dir;
@@ -8457,245 +8352,6 @@ function pesqMoveOpcao(codigo, idx, dir) {
   [lista[idx], lista[destino]] = [lista[destino], lista[idx]];
   requestRender();
 }
-
-function pesqGuardaTexto(codigo, valor) {
-  // onblur, não oninput: gravar a cada tecla exigiria render e tiraria o foco.
-  state.pesquisa.resp.textos[codigo.toLowerCase()] = valor;
-}
-
-function pesqContaTexto(codigo, valor, minimo) {
-  const alvo = document.getElementById(`pesq-conta-${codigo}`);
-  if (!alvo) return;
-  const tamanho = String(valor || "").trim().length;
-  alvo.textContent = tamanho >= minimo
-    ? `${tamanho} caracteres`
-    : `faltam ${minimo - tamanho} caracteres`;
-  alvo.style.color = tamanho >= minimo ? "var(--muted)" : "var(--danger, #c0392b)";
-}
-
-/* ---------------------------------------------------------------- views --- */
-function pesqBarra(telaAtual) {
-  const total = 6;
-  const passos = [];
-  for (let i = 1; i <= total; i += 1) {
-    const classe = i === telaAtual ? "atual" : i < telaAtual ? "feito" : "";
-    passos.push(`<div class="pesq-passo ${classe}"></div>`);
-  }
-  return `<div class="pesq-passos">${passos.join("")}</div>
-    <div class="pesq-sub" style="margin-bottom:6px">Passo ${telaAtual} de ${total}</div>`;
-}
-
-function pesqInstrucao(titulo, texto) {
-  return `<div class="pesq-instrucao"><strong>${escapeHtml(titulo)}</strong>${escapeHtml(texto)}</div>`;
-}
-
-function pesqAlertas() {
-  const ui = state.pesquisa.ui;
-  const p = state.pesquisa;
-  let html = "";
-  if (p.pesquisa?.status !== "aberta") {
-    html += `<div class="pesq-aviso">Pesquisa ainda não aberta. Você está só conferindo —
-      salvar e enviar funcionam depois que a janela de resposta abrir.</div>`;
-  }
-  if (ui.erro || (ui.pendencias || []).length) {
-    html += `<div class="pesq-erro">${ui.erro ? escapeHtml(ui.erro) : "Faltou responder:"}
-      ${(ui.pendencias || []).length
-        ? `<ul>${ui.pendencias.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}</div>`;
-  }
-  return html;
-}
-
-function pesqContador(quantos, minimo, maximo, oque) {
-  const falta = quantos < minimo;
-  return `<div class="pesq-contador ${falta ? "pesq-falta" : "pesq-ok"}">
-    ${quantos} de ${maximo} ${escapeHtml(oque)}${falta ? ` · faltam ${minimo - quantos} para seguir` : " · pode avançar"}
-  </div>`;
-}
-
-function pesqEscolhidas(itens, codigo) {
-  if (!itens.length) {
-    return `<div class="pesq-vazio">Clique nas opções ao lado.<br>
-      A primeira que você clicar fica em 1º lugar.</div>`;
-  }
-  const ehFrota = codigo === "P1";
-  return itens.map((item, i) => `
-    <div class="pesq-escolha">
-      <div class="pesq-num">${i + 1}</div>
-      <span>${escapeHtml(item.rotulo)}</span>
-      <button class="pesq-mini" ${i === 0 ? "disabled" : ""} title="Subir"
-        onclick="${ehFrota ? `pesqMoveFrota(${i},-1)` : `pesqMoveOpcao('${codigo}',${i},-1)`}">↑</button>
-      <button class="pesq-mini" ${i === itens.length - 1 ? "disabled" : ""} title="Descer"
-        onclick="${ehFrota ? `pesqMoveFrota(${i},1)` : `pesqMoveOpcao('${codigo}',${i},1)`}">↓</button>
-      <button class="pesq-mini" title="Tirar da lista"
-        onclick="${ehFrota ? `pesqRemoveFrota(${i})` : `pesqRemoveOpcao('${codigo}',${i})`}">✕</button>
-    </div>`).join("");
-}
-
-function pesqTela1() {
-  const p = pesqPergunta("P1");
-  const escolhidas = pesqFrotasEscolhidas();
-  const jaEscolhidos = new Set(escolhidas.map((x) => x.frotaId).filter(Boolean));
-  const grupos = { L: [], M: [], P: [] };
-  (state.pesquisa.frotas || []).forEach((f) => (grupos[f.linha] || grupos.L).push(f));
-  const colunaEsq = ["L", "M", "P"]
-    .filter((linha) => grupos[linha].length)
-    .map((linha) => `
-      <div data-frota-grupo="${linha}">
-        <div class="pesq-grupo">${PESQ_LINHAS[linha]} · ${grupos[linha].length}</div>
-        ${grupos[linha].map((f) => `
-          <div data-frota-nome="${escapeHtml(String(f.frota).toUpperCase())}">
-            <button class="pesq-op ${jaEscolhidos.has(f.id) ? "marcada" : ""}"
-              ${jaEscolhidos.has(f.id) ? "disabled" : ""} onclick="pesqAddFrota(${f.id})">
-              ${jaEscolhidos.has(f.id) ? "✓ " : ""}${escapeHtml(pesqNomeFrota(f.frota))}
-            </button>
-          </div>`).join("")}
-      </div>`).join("");
-
-  return `
-    <h3>${escapeHtml(p.titulo || "")}</h3>
-    ${pesqInstrucao("Como responder",
-      "Clique na frota para incluir. A ordem conta: a 1ª é a que mais dói perder venda. "
-      + "Use as setas para arrumar a ordem e o ✕ para tirar.")}
-    ${pesqAlertas()}
-    ${pesqContador(escolhidas.length, p.min_escolhas || 5, p.max_escolhas || 10, "frotas escolhidas")}
-    <div class="pesq-grid">
-      <div class="pesq-coluna">
-        <div class="pesq-titulo-col">Frotas que vendem na sua unidade</div>
-        <div class="field" style="margin-bottom:12px">
-          <input id="pesq-busca" type="search" placeholder="Buscar: digite gol, onix, cargo…"
-            oninput="pesqFiltrar(this.value)">
-        </div>
-        <div class="pesq-lista" data-keep-scroll="pesq-frotas">${colunaEsq}</div>
-        <div style="display:flex;gap:8px;margin-top:14px;align-items:flex-end">
-          <div class="field" style="flex:1">
-            <label>Não achou? Escreva aqui (até 2)</label>
-            <input id="pesq-frota-livre" placeholder="Ex.: FIAT TORO">
-          </div>
-          <button class="pesq-btn" onclick="pesqAddFrotaLivre()">Incluir</button>
-        </div>
-      </div>
-      <div class="pesq-coluna">
-        <div class="pesq-titulo-col">Minhas 10 frotas, em ordem</div>
-        ${pesqEscolhidas(escolhidas.map((x) => ({ rotulo: x.nome })), "P1")}
-      </div>
-    </div>`;
-}
-
-function pesqGradeTipos(marcados, mostrarPesada, incluirUniversais) {
-  const porGrupo = {};
-  pesqOpcoes("P2").forEach((o) => {
-    if (!incluirUniversais && o.universal) return;
-    if (o.so_pesada && !mostrarPesada) return;
-    (porGrupo[o.grupo] = porGrupo[o.grupo] || []).push(o);
-  });
-  return Object.keys(porGrupo).map((grupo) => {
-    const itens = porGrupo[grupo];
-    const principais = itens.filter((o) => o.principal);
-    const resto = itens.filter((o) => !o.principal);
-    const chip = (o) => `
-      <button class="pesq-chip ${marcados.includes(o.id) ? "marcada" : ""}"
-        onclick="pesqToggleTipo(${o.id})">
-        ${marcados.includes(o.id) ? "✓ " : ""}${escapeHtml(o.label)}</button>`;
-    return `
-      <div style="margin-bottom:6px">
-        <div class="pesq-grupo">${escapeHtml(grupo)}</div>
-        <div>${principais.map(chip).join("")}</div>
-        ${resto.length ? `<details>
-            <summary>+ mostrar mais ${resto.length} de ${escapeHtml(grupo.toLowerCase())}</summary>
-            <div style="margin-top:8px">${resto.map(chip).join("")}</div>
-          </details>` : ""}
-      </div>`;
-  }).join("");
-}
-
-function pesqTela2() {
-  const ui = state.pesquisa.ui;
-  const escolhidas = pesqFrotasEscolhidas();
-  if (ui.etapa === "base") {
-    const p = pesqPergunta("P2A");
-    const marcados = state.pesquisa.resp.mixBase;
-    return `
-      <h3>${escapeHtml(p.titulo || "")}</h3>
-      ${pesqInstrucao("Como responder",
-        "Marque as peças que você não pode deixar faltar em nenhum carro. "
-        + "Na tela seguinte elas já vêm marcadas em cada frota e você só ajusta o que muda.")}
-      ${pesqAlertas()}
-      ${pesqContador(marcados.length, p.min_escolhas || 5, p.max_escolhas || 15, "tipos marcados")}
-      <div class="pesq-lista" data-keep-scroll="pesq-mixbase">
-        ${pesqGradeTipos(marcados, true, true)}
-      </div>`;
-  }
-  const frota = escolhidas[ui.frotaIdx];
-  if (!frota) {
-    return `<div class="pesq-aviso">Volte ao passo 1 e escolha as suas frotas primeiro.</div>`;
-  }
-  const p = pesqPergunta("P2B");
-  const marcados = pesqMixDaFrotaAtual();
-  const mostrarPesada = frota.linha === "P" || frota.linha === "M";
-  const restantes = escolhidas.length - ui.frotaIdx - 1;
-  return `
-    <h3>${escapeHtml(frota.nome)} — frota ${ui.frotaIdx + 1} de ${escolhidas.length}</h3>
-    ${pesqInstrucao("Como responder",
-      "A lista já está marcada com o seu mix base. Tire o que não serve para esta frota e "
-      + "acrescente o que falta. Se estiver tudo certo, é só confirmar.")}
-    ${pesqAlertas()}
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">
-      <button class="pesq-btn primario" onclick="pesqConfirmarFrota()">✓ Está certo, próxima</button>
-      ${ui.frotaIdx > 0
-        ? `<button class="pesq-btn" onclick="pesqIgualAnterior()">Igual à anterior</button>` : ""}
-      ${restantes > 0
-        ? `<button class="pesq-btn" onclick="pesqAplicarRestantes()">Usar este mix nas ${restantes} restantes</button>` : ""}
-    </div>
-    ${pesqContador(marcados.length, p.min_escolhas || 3, p.max_escolhas || 15, "tipos nesta frota")}
-    <div class="pesq-lista" data-keep-scroll="pesq-mixfrota">
-      ${pesqGradeTipos(marcados, mostrarPesada, false)}
-    </div>`;
-}
-
-function pesqTelaRank(codigo) {
-  const p = pesqPergunta(codigo);
-  const opcoes = pesqOpcoes(codigo);
-  const escolhidos = state.pesquisa.resp[codigo.toLowerCase()] || [];
-  const mapa = new Map(opcoes.map((o) => [o.id, o.label]));
-  const texto = state.pesquisa.resp.textos[codigo.toLowerCase()] || "";
-  const quantos = p.max_escolhas || 3;
-  return `
-    <h3>${escapeHtml(p.titulo || "")}</h3>
-    ${pesqInstrucao("Como responder",
-      `Clique em ${quantos} opções. A ordem conta: a 1ª é a mais importante para você.`)}
-    ${pesqAlertas()}
-    ${pesqContador(escolhidos.length, p.min_escolhas || quantos, quantos, "escolhas")}
-    <div class="pesq-grid">
-      <div class="pesq-coluna">
-        <div class="pesq-titulo-col">Opções</div>
-        <div class="pesq-lista" data-keep-scroll="pesq-${codigo}">
-          ${opcoes.map((o) => `
-            <button class="pesq-op ${escolhidos.includes(o.id) ? "marcada" : ""}"
-              ${escolhidos.includes(o.id) ? "disabled" : ""}
-              onclick="pesqAddOpcao('${codigo}',${o.id})">
-              ${escolhidos.includes(o.id) ? "✓ " : ""}${escapeHtml(o.label)}</button>`).join("")}
-        </div>
-      </div>
-      <div class="pesq-coluna">
-        <div class="pesq-titulo-col">Minhas escolhas, em ordem</div>
-        ${pesqEscolhidas(escolhidos.map((id) => ({ rotulo: mapa.get(id) || "" })), codigo)}
-        ${p.texto_label ? `
-          <div style="margin-top:22px">
-            <div class="field">
-              <label>${escapeHtml(p.texto_label)}${p.texto_obrigatorio ? " (obrigatório)" : " (opcional)"}</label>
-              <textarea rows="4" data-pesq-texto="${codigo.toLowerCase()}"
-                onblur="pesqGuardaTexto('${codigo}', this.value)"
-                ${p.texto_min_chars ? `oninput="pesqContaTexto('${codigo}', this.value, ${p.texto_min_chars})"` : ""}
-                >${escapeHtml(texto)}</textarea>
-            </div>
-            ${p.texto_min_chars
-              ? `<div id="pesq-conta-${codigo}" class="pesq-sub">escreva pelo menos ${p.texto_min_chars} caracteres</div>`
-              : ""}
-          </div>` : ""}
-      </div>
-    </div>`;
-}
-
 function pesqEtiqueta(codigo, id, limite) {
   const chave = codigo.toLowerCase();
   const lista = state.pesquisa.resp[chave] || [];
@@ -8706,6 +8362,149 @@ function pesqEtiqueta(codigo, id, limite) {
   else state.pesquisa.ui.erro = `Marque no máximo ${limite}.`;
   requestRender();
 }
+function pesqGuardaTexto(codigo, valor) {
+  // onblur, não oninput: gravar a cada tecla exigiria render e tiraria o foco.
+  state.pesquisa.resp.textos[codigo.toLowerCase()] = valor;
+}
+function pesqContaTexto(codigo, valor, minimo) {
+  const alvo = document.getElementById(`pesq-conta-${codigo}`);
+  if (!alvo) return;
+  const tamanho = String(valor || "").trim().length;
+  alvo.textContent = tamanho >= minimo ? `${tamanho} caracteres` : `faltam ${minimo - tamanho} caracteres`;
+  alvo.style.color = tamanho >= minimo ? "" : "#c0392b";
+}
+
+/* ---------------------------------------------------------------- views --- */
+function pesqPill(quantos, minimo, maximo, oque) {
+  const falta = quantos < minimo;
+  return `<span class="pesq-pill ${falta ? "falta" : "ok"}">${quantos}/${maximo} ${escapeHtml(oque)}${
+    falta ? ` · faltam ${minimo - quantos}` : ""}</span>`;
+}
+
+function pesqAlertas() {
+  const ui = state.pesquisa.ui;
+  let html = "";
+  if (state.pesquisa.pesquisa?.status !== "aberta") {
+    html += `<div class="pesq-aviso">Pesquisa ainda não aberta — você está conferindo.</div>`;
+  }
+  if (ui.erro || (ui.pendencias || []).length) {
+    html += `<div class="pesq-erro">${ui.erro ? escapeHtml(ui.erro) : "Faltou responder:"}
+      ${(ui.pendencias || []).length
+        ? `<ul>${ui.pendencias.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}</div>`;
+  }
+  return html;
+}
+
+function pesqEscolhidas(itens, codigo) {
+  if (!itens.length) {
+    return `<div class="pesq-vazio">Clique nas opções ao lado.<br>A 1ª que clicar fica em 1º lugar.</div>`;
+  }
+  const frota = codigo === "P1";
+  return itens.map((item, i) => `
+    <div class="pesq-escolha">
+      <div class="pesq-num">${i + 1}</div>
+      <span>${escapeHtml(item.rotulo)}</span>
+      <button class="pesq-mini" ${i === 0 ? "disabled" : ""} title="Subir"
+        onclick="${frota ? `pesqMoveFrota(${i},-1)` : `pesqMoveOpcao('${codigo}',${i},-1)`}">↑</button>
+      <button class="pesq-mini" ${i === itens.length - 1 ? "disabled" : ""} title="Descer"
+        onclick="${frota ? `pesqMoveFrota(${i},1)` : `pesqMoveOpcao('${codigo}',${i},1)`}">↓</button>
+      <button class="pesq-mini" title="Tirar"
+        onclick="${frota ? `pesqRemoveFrota(${i})` : `pesqRemoveOpcao('${codigo}',${i})`}">✕</button>
+    </div>`).join("");
+}
+
+function pesqCampoTexto(p, codigo) {
+  if (!p.texto_label) return "";
+  const texto = state.pesquisa.resp.textos[codigo.toLowerCase()] || "";
+  return `
+    <div style="margin-top:18px">
+      <div class="field">
+        <label>${escapeHtml(p.texto_label)}${p.texto_obrigatorio ? "" : " (opcional)"}</label>
+        <textarea rows="3" data-pesq-texto="${codigo.toLowerCase()}"
+          onblur="pesqGuardaTexto('${codigo}', this.value)"
+          ${p.texto_min_chars ? `oninput="pesqContaTexto('${codigo}', this.value, ${p.texto_min_chars})"` : ""}
+          >${escapeHtml(texto)}</textarea>
+      </div>
+      ${p.texto_min_chars
+        ? `<div id="pesq-conta-${codigo}" class="pesq-passo-txt">escreva pelo menos ${p.texto_min_chars} caracteres</div>`
+        : ""}
+    </div>`;
+}
+
+function pesqTelaFrotas() {
+  const p = pesqPergunta("P1");
+  const escolhidas = pesqFrotasEscolhidas();
+  const usados = new Set(escolhidas.map((x) => x.frotaId).filter(Boolean));
+  const grupos = ["L", "M", "P"].map((linha) => {
+    const itens = (state.pesquisa.frotas || []).filter((f) => f.linha === linha && !usados.has(f.id));
+    if (!itens.length) return "";
+    return `<div data-frota-grupo="${linha}">
+      <div class="pesq-grupo">${PESQ_LINHAS[linha]} · ${itens.length}<i></i></div>
+      <div class="pesq-grade">
+        ${itens.map((f) => `<div data-frota-nome="${escapeHtml(String(f.frota).toUpperCase())}">
+          <button class="pesq-op" onclick="pesqAddFrota(${f.id})">${escapeHtml(pesqNomeFrota(f.frota))}</button>
+        </div>`).join("")}
+      </div></div>`;
+  }).join("");
+  return `
+    <div class="pesq-pergunta">${escapeHtml(p.titulo || "")}</div>
+    <div class="pesq-dica">${escapeHtml(p.ajuda || "")}</div>
+    ${pesqAlertas()}
+    <div class="pesq-col2">
+      <div>
+        <div class="pesq-cab"><h3>Frotas que vendem na sua unidade</h3>
+          ${pesqPill(escolhidas.length, p.min_escolhas || 5, p.max_escolhas || 10, "escolhidas")}</div>
+        <div class="field" style="margin-bottom:12px">
+          <input id="pesq-busca" type="search" placeholder="Buscar: gol, onix, cargo…"
+            value="${escapeHtml(state.pesquisa.ui.busca || "")}" oninput="pesqFiltrar(this.value)">
+        </div>
+        ${grupos || `<div class="pesq-vazio">Você já escolheu todas as frotas da lista.</div>`}
+        <div style="display:flex;gap:8px;margin-top:14px;align-items:flex-end">
+          <div class="field" style="flex:1">
+            <label>Não achou na lista? Escreva aqui (até 2)</label>
+            <input id="pesq-frota-livre" placeholder="Ex.: FIAT TORO">
+          </div>
+          <button class="pesq-btn" onclick="pesqAddFrotaLivre()">Incluir</button>
+        </div>
+      </div>
+      <div>
+        <div class="pesq-cab"><h3>Minhas frotas, em ordem</h3></div>
+        ${pesqEscolhidas(escolhidas.map((x) => ({ rotulo: x.nome })), "P1")}
+      </div>
+    </div>`;
+}
+
+function pesqTelaRank(codigo) {
+  const p = pesqPergunta(codigo);
+  const opcoes = pesqOpcoes(codigo);
+  const escolhidos = state.pesquisa.resp[codigo.toLowerCase()] || [];
+  const mapa = new Map(opcoes.map((o) => [o.id, o.label]));
+  const disponiveis = opcoes.filter((o) => !escolhidos.includes(o.id));
+  const porGrupo = {};
+  disponiveis.forEach((o) => (porGrupo[o.grupo || ""] = porGrupo[o.grupo || ""] || []).push(o));
+  const grade = Object.keys(porGrupo).map((grupo) => `
+    ${grupo ? `<div class="pesq-grupo">${escapeHtml(grupo)}<i></i></div>` : ""}
+    <div class="pesq-grade">
+      ${porGrupo[grupo].map((o) => `<button class="pesq-op"
+        onclick="pesqAddOpcao('${codigo}',${o.id})">${escapeHtml(o.label)}</button>`).join("")}
+    </div>`).join("");
+  return `
+    <div class="pesq-pergunta">${escapeHtml(p.titulo || "")}</div>
+    <div class="pesq-dica">${escapeHtml(p.ajuda || "")}</div>
+    ${pesqAlertas()}
+    <div class="pesq-col2">
+      <div>
+        <div class="pesq-cab"><h3>Opções</h3>
+          ${pesqPill(escolhidos.length, p.min_escolhas || 3, p.max_escolhas || 3, "escolhidas")}</div>
+        ${grade || `<div class="pesq-vazio">Você já escolheu todas.</div>`}
+      </div>
+      <div>
+        <div class="pesq-cab"><h3>Minhas escolhas, em ordem</h3></div>
+        ${pesqEscolhidas(escolhidos.map((id) => ({ rotulo: mapa.get(id) || "" })), codigo)}
+        ${pesqCampoTexto(p, codigo)}
+      </div>
+    </div>`;
+}
 
 function pesqCaixaAberta(codigo) {
   const p = pesqPergunta(codigo);
@@ -8714,56 +8513,43 @@ function pesqCaixaAberta(codigo) {
   const marcados = state.pesquisa.resp[codigo.toLowerCase()] || [];
   const limite = codigo === "P6" ? 1 : 3;
   return `
-    <div style="margin-bottom:34px">
-      <h3>${escapeHtml(p.titulo || "")}</h3>
-      ${pesqInstrucao("Como responder", p.ajuda || "")}
+    <div style="margin-bottom:28px">
+      <div class="pesq-pergunta">${escapeHtml(p.titulo || "")}</div>
+      <div class="pesq-dica">${escapeHtml(p.ajuda || "")}</div>
       <div class="field">
-        <textarea rows="6" data-pesq-texto="${codigo.toLowerCase()}"
+        <textarea rows="4" data-pesq-texto="${codigo.toLowerCase()}"
           placeholder="${escapeHtml(p.texto_label || "")}"
           onblur="pesqGuardaTexto('${codigo}', this.value)"
           oninput="pesqContaTexto('${codigo}', this.value, ${p.texto_min_chars || 0})"
           >${escapeHtml(texto)}</textarea>
       </div>
-      <div id="pesq-conta-${codigo}" class="pesq-sub">
+      <div id="pesq-conta-${codigo}" class="pesq-passo-txt">
         escreva pelo menos ${p.texto_min_chars || 0} caracteres</div>
-      <div class="pesq-titulo-col" style="margin:18px 0 10px">
-        ${codigo === "P6" ? "Para qual público é essa ação?" : "Em quais peças? (opcional, até 3)"}
-      </div>
-      <div>
-        ${etiquetas.filter((o) => codigo === "P6" || o.principal).map((o) => `
-          <button class="pesq-chip ${marcados.includes(o.id) ? "marcada" : ""}"
-            onclick="pesqEtiqueta('${codigo}',${o.id},${limite})">
-            ${marcados.includes(o.id) ? "✓ " : ""}${escapeHtml(o.label)}</button>`).join("")}
+      <div class="pesq-cab" style="margin:14px 0 8px"><h3>
+        ${codigo === "P6" ? "Para qual público" : "Em quais peças (opcional, até 3)"}</h3></div>
+      <div class="pesq-grade">
+        ${etiquetas.map((o) => `<button class="pesq-op ${marcados.includes(o.id) ? "marcada" : ""}"
+          onclick="pesqEtiqueta('${codigo}',${o.id},${limite})">${escapeHtml(o.label)}</button>`).join("")}
       </div>
     </div>`;
 }
 
-function pesqTela6() {
-  return `
-    <h3>Últimas duas perguntas</h3>
-    ${pesqInstrucao("Aqui é você quem escreve",
-      "É destas duas respostas que saem as ações de marketing e as promoções da sua unidade. "
-      + "Escreva do seu jeito, com exemplo do dia a dia.")}
-    ${pesqAlertas()}
-    ${pesqCaixaAberta("P6")}
-    ${pesqCaixaAberta("P7")}`;
-}
-
 /* ------------------------------------------------- navegação e gravação --- */
 function pesqPayload() {
-  // Lê os textos direto do DOM antes de enviar: se a pessoa clicar no botão
-  // sem sair do campo, o onblur pode não ter corrido ainda.
+  // Lê os textos do DOM: clicar no botão sem sair do campo pode não disparar o blur.
   document.querySelectorAll("[data-pesq-texto]").forEach((el) => {
     state.pesquisa.resp.textos[el.getAttribute("data-pesq-texto")] = el.value;
   });
   const r = state.pesquisa.resp;
-  return {
-    p1: r.p1, mixBase: r.mixBase, mixFrota: r.mixFrota,
-    p3: r.p3, p4: r.p4, p5: r.p5, p6: r.p6, p7: r.p7, textos: r.textos,
-  };
+  return { p1: r.p1, p2: r.p2, p3: r.p3, p4: r.p4, p5: r.p5, p6: r.p6, p7: r.p7, textos: r.textos };
 }
 
 async function pesqSalvar(silencioso) {
+  // Em rascunho o backend recusa a gravação; não adianta tentar e mostrar erro.
+  if (state.pesquisa.pesquisa?.status !== "aberta") {
+    if (!silencioso) addMessage("info", "A pesquisa ainda não foi aberta — nada foi gravado.");
+    return;
+  }
   const ui = state.pesquisa.ui;
   ui.salvando = true;
   if (!silencioso) requestRender();
@@ -8771,7 +8557,7 @@ async function pesqSalvar(silencioso) {
     await api("/api/crm/pesquisa/rascunho", {
       method: "POST", body: JSON.stringify(pesqPayload()), timeoutMs: 30000,
     });
-    if (!silencioso) addMessage("success", "Guardado. Você pode fechar e continuar depois.");
+    if (!silencioso) addMessage("success", "Guardado. Pode fechar e continuar depois.");
   } catch (e) {
     ui.erro = e.message;
   } finally {
@@ -8803,29 +8589,20 @@ function pesqAvancar() {
   const ui = state.pesquisa.ui;
   ui.erro = "";
   ui.pendencias = [];
-  if (ui.tela === 1) {
-    const minimo = pesqPergunta("P1").min_escolhas || 5;
-    if (pesqFrotasEscolhidas().length < minimo) {
-      ui.erro = `Escolha pelo menos ${minimo} frotas para seguir.`;
+  const codigo = PESQ_TELAS[ui.tela];
+  if (codigo) {
+    const p = pesqPergunta(codigo);
+    const quantos = codigo === "P1"
+      ? pesqFrotasEscolhidas().length
+      : (state.pesquisa.resp[codigo.toLowerCase()] || []).length;
+    if (quantos < (p.min_escolhas || 0)) {
+      ui.erro = `Escolha pelo menos ${p.min_escolhas} para seguir.`;
       requestRender();
       return;
     }
-    ui.tela = 2;
-    ui.etapa = "base";
-  } else if (ui.tela === 2 && ui.etapa === "base") {
-    const minimo = pesqPergunta("P2A").min_escolhas || 5;
-    if ((state.pesquisa.resp.mixBase || []).length < minimo) {
-      ui.erro = `Marque pelo menos ${minimo} tipos de peça.`;
-      requestRender();
-      return;
-    }
-    ui.etapa = "frota";
-    ui.frotaIdx = 0;
-  } else if (ui.tela === 2) {
-    ui.tela = 3;
-  } else if (ui.tela < 6) {
-    ui.tela += 1;
   }
+  if (ui.tela < 6) ui.tela += 1;
+  ui.busca = "";
   pesqSalvar(true);
   requestRender();
 }
@@ -8834,84 +8611,67 @@ function pesqVoltar() {
   const ui = state.pesquisa.ui;
   ui.erro = "";
   ui.pendencias = [];
-  if (ui.tela === 2 && ui.etapa === "frota") {
-    if (ui.frotaIdx > 0) ui.frotaIdx -= 1;
-    else ui.etapa = "base";
-  } else if (ui.tela === 3) {
-    ui.tela = 2;
-    ui.etapa = "frota";
-    ui.frotaIdx = Math.max(0, pesqFrotasEscolhidas().length - 1);
-  } else if (ui.tela > 1) {
-    ui.tela -= 1;
-  }
+  if (ui.tela > 1) ui.tela -= 1;
+  ui.busca = "";
   requestRender();
 }
 
-function pesqRodape() {
-  const ui = state.pesquisa.ui;
-  const naFrota = ui.tela === 2 && ui.etapa === "frota";
-  const ultima = ui.tela === 6;
-  const avancar = naFrota ? "pesqProximaFrota()" : "pesqAvancar()";
-  return `
-    <div class="pesq-rodape">
-      ${ui.tela > 1 ? `<button class="pesq-btn" onclick="pesqVoltar()">← Voltar</button>` : ""}
-      <button class="pesq-btn" ${ui.salvando ? "disabled" : ""}
-        onclick="pesqSalvar(false)">Guardar e sair</button>
-      ${ultima
-        ? `<button class="pesq-btn primario larga" ${ui.salvando ? "disabled" : ""}
-             onclick="pesqEnviar()">${ui.salvando ? "Enviando…" : "Enviar pesquisa"}</button>`
-        : `<button class="pesq-btn primario larga" ${ui.salvando ? "disabled" : ""}
-             onclick="${avancar}">Avançar →</button>`}
-    </div>`;
-}
-
 function pesquisaView() {
-  if (state.ui.loading.pesquisa && !state.pesquisa) {
-    return `<div class="panel">Carregando a pesquisa…</div>`;
-  }
+  if (state.ui.loading.pesquisa && !state.pesquisa) return `<div class="panel">Carregando…</div>`;
   const p = state.pesquisa;
   if (!p) {
-    return `<div class="panel">
-      <button class="pesq-btn primario" onclick="loadPesquisa()">Abrir a pesquisa</button></div>`;
+    return `<div class="panel"><button class="pesq-btn primario"
+      onclick="loadPesquisa()">Abrir a pesquisa</button></div>`;
   }
   if (p.error) {
-    return `<div class="panel"><div class="pesq-erro">${escapeHtml(p.error)}</div>
+    return `<div class="panel pesq"><div class="pesq-erro">${escapeHtml(p.error)}</div>
       <button class="pesq-btn" onclick="loadPesquisa()">Tentar de novo</button></div>`;
   }
   if (!p.disponivel) {
-    return `<div class="panel pesq"><h2>Pesquisa de Prioridades 2027</h2>
+    return `<div class="panel pesq"><div class="pesq-topo-linha"><h2>Pesquisa de Prioridades 2027</h2></div>
       <div class="pesq-aviso">${escapeHtml(p.motivo || "")}</div></div>`;
   }
   if (p.rascunho?.finalizado) {
-    return `<div class="panel pesq" style="text-align:center;padding:48px 24px">
-      <div style="font-size:52px">✅</div>
-      <h2 style="margin:12px 0 8px">Pesquisa enviada</h2>
-      <div style="font-size:17px;line-height:1.6;max-width:460px;margin:0 auto;color:var(--muted)">
-        Obrigado. As suas respostas entram no plano de compras, nas promoções da
-        ${escapeHtml(p.unidade || "sua unidade")} e no seu plano de desenvolvimento de janeiro.</div></div>`;
+    return `<div class="panel pesq" style="text-align:center;padding:44px 24px">
+      <div style="font-size:46px">✅</div>
+      <div class="pesq-pergunta" style="margin:10px 0 6px">Pesquisa enviada</div>
+      <div class="pesq-dica" style="max-width:420px;margin:0 auto">Obrigado. As respostas entram no
+        plano de compras, nas promoções da ${escapeHtml(p.unidade || "sua unidade")} e no seu PDI de janeiro.</div></div>`;
   }
   const ui = p.ui;
-  let corpo = "";
-  if (ui.tela === 1) corpo = pesqTela1();
-  else if (ui.tela === 2) corpo = pesqTela2();
-  else if (ui.tela === 3) corpo = pesqTelaRank("P3");
-  else if (ui.tela === 4) corpo = pesqTelaRank("P4");
-  else if (ui.tela === 5) corpo = pesqTelaRank("P5");
-  else corpo = pesqTela6();
+  const corpo = ui.tela === 1 ? pesqTelaFrotas()
+    : ui.tela === 6 ? (pesqAlertas() + pesqCaixaAberta("P6") + pesqCaixaAberta("P7"))
+    : pesqTelaRank(PESQ_TELAS[ui.tela]);
   return `
     <div class="panel pesq">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
-        <h2>${escapeHtml(p.pesquisa?.titulo || "Pesquisa")}</h2>
-        <div class="pesq-sub">
-          ${p.podeAdministrar && (p.unidades || []).length
-            ? `<select onchange="loadPesquisa(true, this.value)" style="font:inherit;font-size:16px;padding:6px 10px">
-                 ${(p.unidades || []).map((u) => `<option value="${escapeHtml(u)}" ${u === p.unidade ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
-               </select>`
-            : escapeHtml(p.unidade || "")}${p.pesquisa?.fechaEm ? ` · responda até ${escapeHtml(p.pesquisa.fechaEm)}` : ""}</div>
+      <div class="pesq-topo">
+        <div class="pesq-topo-linha">
+          <h2>${escapeHtml(p.pesquisa?.titulo || "Pesquisa")}</h2>
+          <div class="pesq-passo-txt" style="margin:0">
+            ${p.podeAdministrar && (p.unidades || []).length
+              ? `<select onchange="loadPesquisa(true, this.value)">
+                   ${(p.unidades || []).map((u) => `<option value="${escapeHtml(u)}" ${u === p.unidade ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+                 </select>`
+              : escapeHtml(p.unidade || "")}
+            ${p.pesquisa?.fechaEm ? ` · até ${escapeHtml(p.pesquisa.fechaEm)}` : ""}</div>
+        </div>
+        <div class="pesq-passos">
+          ${[1, 2, 3, 4, 5, 6].map((i) => `<div class="pesq-passo ${
+            i === ui.tela ? "atual" : i < ui.tela ? "feito" : ""}"></div>`).join("")}
+        </div>
+        <div class="pesq-passo-txt">Passo ${ui.tela} de 6</div>
       </div>
-      ${pesqBarra(ui.tela)}
       ${corpo}
-      ${pesqRodape()}
+      <div class="pesq-rodape">
+        ${ui.tela > 1 ? `<button class="pesq-btn" onclick="pesqVoltar()">← Voltar</button>` : ""}
+        <button class="pesq-btn" ${ui.salvando ? "disabled" : ""}
+          onclick="pesqSalvar(false)">Guardar e sair</button>
+        ${ui.tela === 6
+          ? `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
+               onclick="pesqEnviar()">${ui.salvando ? "Enviando…" : "Enviar pesquisa"}</button>`
+          : `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
+               onclick="pesqAvancar()">Avançar →</button>`}
+      </div>
     </div>`;
 }
 
