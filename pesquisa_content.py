@@ -28,8 +28,9 @@ PERGUNTAS = [
     {
         "codigo": "P2", "tela": 2, "tipo": "rank_aberto",
         "titulo": "Quais tipos de peça não podemos dizer que não temos?",
-        "ajuda": "Clique para incluir. A ordem conta: a 1ª é a que mais faz falta. De 5 a 10.",
-        "min_escolhas": 5, "max_escolhas": 10,
+        "ajuda": "Clique para incluir. A ordem conta: a 1ª é a que mais faz falta. "
+                 "Pode marcar até as 25, mas comece pelas que realmente não podem faltar.",
+        "min_escolhas": 5, "max_escolhas": 25,
         "texto_label": "Sugestão ou observação sobre o mix, em geral ou de alguma frota",
         "texto_obrigatorio": 0, "texto_min_chars": 0,
     },

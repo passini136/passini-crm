@@ -565,7 +565,7 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
         conn.execute("DELETE FROM survey_answer WHERE response_id = ? AND"
                      " question_code = ?", (rid, codigo))
         escopo = {"P6": "P6_TAG", "P7": "P2"}.get(codigo, codigo)
-        limite = {"P2": 10, "P3": 5, "P4": 3, "P5": 3, "P6": 1, "P7": 3}[codigo]
+        limite = {"P2": 25, "P3": 5, "P4": 3, "P5": 3, "P6": 1, "P7": 3}[codigo]
         for posicao, oid in enumerate(
                 _lista_ints(dados.get(chave), _opcoes_validas(conn, sid, escopo), limite), 1):
             conn.execute(
