@@ -270,6 +270,7 @@ ACCESS_MODULES: list[dict[str, str]] = [
     {"id": "novidades",      "label": "Novidades",          "group": "Equipe"},
     {"id": "reunioes",       "label": "Reuniões e Treinamentos","group": "Equipe"},
     {"id": "feedback",       "label": "Feedback e PDI",      "group": "Equipe"},
+    {"id": "crm-pesquisa",   "label": "Pesquisa 2027",      "group": "Equipe"},
     {"id": "atividade",      "label": "Atividade no CRM",    "group": "Equipe"},
     # Resultados — o diário visível, o ocasional recolhido em Análises
     {"id": "resultados",     "label": "Painel de Resultados","group": "Resultados"},
@@ -326,7 +327,7 @@ DEFAULT_ACCESS_PROFILES: list[dict[str, Any]] = [
         "description": "Gestão da unidade: resultados, carteira e equipe. Sem acesso a configurações.",
         "modules": [
             "crm-agenda", "crm-clientes", "crm-tarefas", "crm-cotacoes", "crm-interacao", "placar-equipe", "biblioteca", "novidades", "sem-vendedor",
-            "visitas", "prospeccao", "contatos", "reunioes", "feedback", "atividade",
+            "visitas", "prospeccao", "contatos", "reunioes", "feedback", "crm-pesquisa", "atividade",
             "resultados", "executivo", "vendedores", "unidades", "marcas", "devolucoes", "clientes", "cidades", "descontos", "calendario",
         ],
         "data_scope": "unidade_consolidado",
@@ -350,6 +351,7 @@ DEFAULT_ACCESS_PROFILES: list[dict[str, Any]] = [
         "modules": [
             "crm-agenda", "crm-clientes", "crm-tarefas", "crm-cotacoes", "crm-interacao",
             "meu-placar", "biblioteca", "novidades", "visitas", "prospeccao", "contatos", "reunioes", "feedback",
+            "crm-pesquisa",
             # "atividade" com escopo "proprio" mostra ao vendedor o PRÓPRIO
             # acesso e as próprias fichas abertas — nada dos colegas. Sem esta
             # entrada a tela simplesmente não aparecia para ele, embora o
@@ -1613,6 +1615,14 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE crm_tasks ADD COLUMN created_by_name TEXT")
     if "created_by_user_id" not in task_columns:
         conn.execute("ALTER TABLE crm_tasks ADD COLUMN created_by_user_id INTEGER")
+
+    # Pesquisa de Prioridades 2027. O schema vive em pesquisa.py, junto do motor
+    # dela: tabela nova de pesquisa não deveria obrigar a mexer aqui.
+    try:
+        import pesquisa
+        pesquisa.init_schema(conn)
+    except Exception as erro:  # noqa: BLE001
+        print(f"[pesquisa] schema nao aplicado: {erro}", flush=True)
 
 
 def seed_crm_catalogs(conn: sqlite3.Connection) -> None:
@@ -29809,6 +29819,55 @@ def rota_mec(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados:
     return 404, {"error": "Rota não encontrada."}
 
 
+def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
+    """Quem está respondendo, de qual unidade e com qual chave de pessoa.
+
+    A chave é person_key, nunca o id do cadastro: 27 das 64 pessoas têm cadastro
+    repetido em people_records, e a pesquisa é uma por PESSOA.
+    """
+    perfil = get_access_profile_for_user(conn, user)
+    try:
+        unidade = normalize_unit(unidade_de_exibicao(conn, user["company_id"], user)) or ""
+    except Exception:  # noqa: BLE001
+        unidade = ""
+    if not unidade:
+        vinculadas = linked_units_for_user(user)
+        if len(vinculadas) == 1:
+            unidade = normalize_unit(vinculadas[0]) or ""
+    chaves = user_person_keys(user)
+    registro = None
+    if chaves:
+        for linha in conn.execute(
+                "SELECT id, person_name, role_classification, base_unit"
+                " FROM people_records WHERE company_id = ? AND is_active = 1",
+                (user["company_id"],)):
+            if person_key(linha["person_name"]) in chaves:
+                registro = linha
+                break
+    if not unidade and registro is not None:
+        unidade = normalize_unit(registro["base_unit"]) or ""
+    return {
+        "company_id": user["company_id"],
+        "unidade": (unidade or "").upper(),
+        "person_key": chaves[0] if chaves else "",
+        "person_name": (seller_identity_for_user(user)
+                        or (registro["person_name"] if registro is not None else "")),
+        "people_record_id": registro["id"] if registro is not None else None,
+        "papel": registro["role_classification"] if registro is not None else "",
+        "pode_administrar": bool(perfil.get("canManageUsers")) if perfil else False,
+    }
+
+
+def rota_pesquisa(conn: sqlite3.Connection, user: Any, metodo: str, path: str,
+                  dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    import pesquisa
+    ctx = _pesquisa_contexto(conn, user)
+    if not ctx["person_key"]:
+        return 403, {"error": "Nao consegui identificar voce no cadastro de pessoas. "
+                              "Fale com a Diretoria Comercial."}
+    return pesquisa.rota(conn, ctx, metodo, path, dados)
+
+
 class AppHandler(BaseHTTPRequestHandler):
     # Prazo por operação de socket. Sem ele, uma conexão que para no meio —
     # celular que perdeu sinal enquanto subia o comprovante, aba fechada durante
@@ -30822,6 +30881,16 @@ class AppHandler(BaseHTTPRequestHandler):
                     data = crm_summary_for_user(conn, user["company_id"], user, filters)
                 self._set_headers(200)
                 self.wfile.write(json_dumps(data))
+                return
+            if path.startswith("/api/crm/pesquisa/"):
+                user = self._require_auth()
+                if not user:
+                    return
+                params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_pesquisa(conn, user, "GET", path, params)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
                 return
             if path.startswith("/api/crm/mec/"):
                 user = self._require_auth()
@@ -31976,6 +32045,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 headers = {"Set-Cookie": f"{SESSION_COOKIE}=deleted; HttpOnly; Path=/; Max-Age=0; SameSite=Lax"}
                 self._set_headers(200, extra_headers=headers)
                 self.wfile.write(json_dumps({"ok": True}))
+                return
+            if path.startswith("/api/crm/pesquisa/"):
+                user = self._require_auth()
+                if not user:
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_pesquisa(conn, user, "POST", path, payload)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
                 return
             if path.startswith("/api/crm/mec/"):
                 user = self._require_auth()
