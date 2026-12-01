@@ -601,6 +601,11 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
     return 200, {"ok": True, "finalizado": True}
 
 
+# Em que passo da tela cada pergunta aparece — a pendência precisa dizer onde
+# voltar, senão a pessoa relê as seis telas procurando o que faltou.
+PASSO_DA_PERGUNTA = {"P1": 1, "P2": 2, "P3": 3, "P4": 4, "P5": 5, "P6": 6, "P7": 6}
+
+
 def validar(conn: sqlite3.Connection, sid: int, rid: int) -> list[str]:
     """Checa os mínimos. Devolve a lista de pendências em linguagem de gente."""
     faltas: list[str] = []
@@ -613,7 +618,7 @@ def validar(conn: sqlite3.Connection, sid: int, rid: int) -> list[str]:
         " WHERE response_id = ? ORDER BY posicao", (rid,))]
     minimo_p1 = regras.get("P1", {"min_escolhas": 5})["min_escolhas"]
     if len(frotas) < minimo_p1:
-        faltas.append(f"escolher pelo menos {minimo_p1} frotas na pergunta 1"
+        faltas.append(f"Passo 1: escolher pelo menos {minimo_p1} frotas"
                       f" (você marcou {len(frotas)})")
 
     for codigo in ("P2", "P3", "P4", "P5", "P6", "P7"):
@@ -623,17 +628,19 @@ def validar(conn: sqlite3.Connection, sid: int, rid: int) -> list[str]:
         escolhas = conn.execute(
             "SELECT COUNT(*) FROM survey_answer WHERE response_id = ? AND"
             " question_code = ? AND option_id IS NOT NULL", (rid, codigo)).fetchone()[0]
+        passo = PASSO_DA_PERGUNTA.get(codigo, "")
         if escolhas < regra["min_escolhas"]:
-            faltas.append(f"escolher pelo menos {regra['min_escolhas']} opções na"
-                          f" pergunta {codigo[1]} (você marcou {escolhas})")
+            faltas.append(f"Passo {passo}: escolher pelo menos"
+                          f" {regra['min_escolhas']} opções (você marcou {escolhas})")
         if regra["texto_obrigatorio"]:
             linha = conn.execute(
                 "SELECT texto_livre FROM survey_answer WHERE response_id = ? AND"
                 " question_code = ? AND texto_livre IS NOT NULL", (rid, codigo)).fetchone()
             texto = (linha[0] if linha else "") or ""
             if len(texto.strip()) < regra["texto_min_chars"]:
-                faltas.append(f"escrever \"{regra['texto_label']}\" com pelo menos"
-                              f" {regra['texto_min_chars']} caracteres")
+                faltas.append(f"Passo {passo}: escrever \"{regra['texto_label']}\""
+                              f" com pelo menos {regra['texto_min_chars']} caracteres"
+                              f" (você escreveu {len(texto.strip())})")
     return faltas
 
 
