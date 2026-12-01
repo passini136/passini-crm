@@ -264,7 +264,7 @@ def _ler_csv_frotas(caminho: str) -> dict[str, list[dict[str, Any]]]:
     por_unidade: dict[str, dict[str, dict[str, Any]]] = {}
     with arquivo.open(encoding="utf-8-sig", newline="") as fh:
         for linha in csv.DictReader(fh, delimiter=";"):
-            unidade = (linha.get("unidade") or "").strip().upper()
+            unidade = conteudo.chave_unidade(linha.get("unidade"))
             frota = conteudo.normalizar_frota(linha.get("frota") or "")
             if not unidade or not frota:
                 continue
@@ -425,7 +425,7 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
         return {"disponivel": False,
                 "motivo": "A pesquisa não está aberta para resposta."}
     sid = pesquisa["id"]
-    unidade = (ctx.get("unidade") or "").strip().upper()
+    unidade = conteudo.chave_unidade(ctx.get("unidade"))
 
     perguntas = [dict(r) for r in conn.execute(
         "SELECT codigo, tela, ordem, tipo, titulo, ajuda, min_escolhas, max_escolhas,"
@@ -473,8 +473,15 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
             "SELECT DISTINCT unidade FROM survey_frota WHERE survey_id = ?"
             " ORDER BY unidade", (sid,))]
 
+    aviso = ""
+    if not frotas:
+        aviso = (f"Não encontrei a lista de frotas da unidade "
+                 f"{ctx.get('unidade') or 'não identificada'}. Avise a Diretoria "
+                 f"Comercial — as outras perguntas você já pode responder.")
+
     return {
         "disponivel": True,
+        "avisoFrotas": aviso,
         "pesquisa": {"titulo": pesquisa["titulo"], "periodo": pesquisa["periodo"],
                      "status": pesquisa["status"], "fechaEm": pesquisa["fecha_em"]},
         "unidade": unidade,
@@ -520,7 +527,7 @@ def salvar(conn: sqlite3.Connection, ctx: dict[str, Any], dados: dict[str, Any],
     if pesquisa["status"] != "aberta":
         return 403, {"error": "A pesquisa não está aberta para resposta."}
     sid = pesquisa["id"]
-    unidade = (ctx.get("unidade") or "").strip().upper()
+    unidade = conteudo.chave_unidade(ctx.get("unidade"))
     if not unidade:
         return 400, {"error": "Não consegui identificar a sua unidade no cadastro. "
                               "Fale com a Diretoria Comercial."}
@@ -666,7 +673,7 @@ def rota(conn: sqlite3.Connection, ctx: dict[str, Any], metodo: str, path: str,
          dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     try:
         if metodo == "GET" and path == "/api/crm/pesquisa/estado":
-            escolhida = str((dados or {}).get("unidade") or "").strip().upper()
+            escolhida = conteudo.chave_unidade((dados or {}).get("unidade"))
             if escolhida and ctx.get("pode_administrar"):
                 ctx = dict(ctx, unidade=escolhida)
             return 200, estado(conn, ctx)

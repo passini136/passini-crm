@@ -262,6 +262,41 @@ FROTAS_LOCAIS = {
     ],
 }
 
+# Chave de unidade. O CRM e o Radar escrevem o nome da unidade de jeitos
+# diferentes: o CRM normaliza Porto Alegre como "ZONA SUL" e "ZONA NORTE", com
+# espaço, e guarda prefixo numérico em alguns cadastros ("04 PORTO ALEGRE"); o
+# Radar usa "ZONASUL" e "ZONANORTE". Sem reduzir os dois lados à mesma chave, a
+# consulta de frotas por unidade devolve zero e a tela aparece vazia, sem erro
+# nenhum — foi o que aconteceu na abertura da pesquisa em 01/12/2026.
+UNIDADE_CANONICA = {
+    "MATRIZ": "MATRIZ",
+    "MATRIZSAOLEOPOLDO": "MATRIZ",
+    "SAOLEOPOLDO": "MATRIZ",
+    "LAJEADO": "LAJEADO",
+    "PELOTAS": "PELOTAS",
+    "PORTOALEGRE": "ZONASUL",
+    "POA": "ZONASUL",
+    "ZONASUL": "ZONASUL",
+    "POAZONASUL": "ZONASUL",
+    "ZONANORTE": "ZONANORTE",
+    "POAZONANORTE": "ZONANORTE",
+    "XANGRILA": "XANGRILA",
+}
+
+
+def chave_unidade(valor) -> str:
+    """Reduz qualquer grafia de unidade à chave usada pela pesquisa."""
+    import re
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(valor or ""))
+    texto = texto.encode("ascii", "ignore").decode("ascii").upper()
+    texto = re.sub(r"[^A-Z0-9 ]", " ", texto)
+    texto = re.sub(r"\bPASSINI\b", " ", texto)
+    texto = re.sub(r"^\s*\d{1,2}\s+", "", texto.strip())
+    compacto = re.sub(r"\s+", "", texto)
+    return UNIDADE_CANONICA.get(compacto, compacto)
+
+
 # Cota por linha. Sem isso a lista é só por receita, e na Matriz os 50 primeiros
 # lugares são todos caminhão: o vendedor que atende carro lá busca ONIX e não
 # acha, porque o Onix da Matriz fica abaixo do 50º em receita. Leve e pesada

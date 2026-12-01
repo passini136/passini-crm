@@ -8458,7 +8458,10 @@ function pesqTelaFrotas() {
           <input id="pesq-busca" type="search" placeholder="Buscar: gol, onix, cargo…"
             value="${escapeHtml(state.pesquisa.ui.busca || "")}" oninput="pesqFiltrar(this.value)">
         </div>
-        ${grupos || `<div class="pesq-vazio">Você já escolheu todas as frotas da lista.</div>`}
+        ${grupos
+          || (state.pesquisa.avisoFrotas
+              ? `<div class="pesq-erro">${escapeHtml(state.pesquisa.avisoFrotas)}</div>`
+              : `<div class="pesq-vazio">Você já escolheu todas as frotas da lista.</div>`)}
         <div style="display:flex;gap:8px;margin-top:14px;align-items:flex-end">
           <div class="field" style="flex:1">
             <label>Não achou na lista? Escreva aqui (até 2)</label>
