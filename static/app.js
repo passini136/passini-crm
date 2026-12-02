@@ -15978,6 +15978,7 @@ function resultadosView() {
               <th style="width:120px"></th>
             </tr></thead>
             <tbody>
+              ${linhaAnoSerie(serie, d.facts.competence)}
               ${serie.slice().reverse().map((r) => `
                 <tr style="${r.competence === d.facts.competence ? "background:#eef4fa;font-weight:600" : ""}">
                   <td>${escapeHtml(r.competence)}</td>
@@ -16006,9 +16007,63 @@ function resultadosView() {
         </div>
         <div class="text-small" style="color:var(--muted);margin-top:8px">
           Devolução comercial já exclui garantia. Mês sem meta cadastrada aparece com "—". Por dia útil = líquido ÷ dias úteis do mês; no mês em curso, ÷ dias já decorridos.
+          Na linha do ano, ticket e clientes ficam vazios de propósito: o mesmo cliente compra em vários meses, então somar as colunas daria um número que não existe.
         </div>
       </div>`;
   }
+}
+
+/**
+ * Linha de fechamento do ano na série histórica.
+ *
+ * Dois percentuais, porque respondem perguntas diferentes: o do ano inteiro
+ * ("já fizemos 79% do que o ano pede") e o dos meses fechados ("nos meses que
+ * acabaram, entregamos 86% do combinado"). Só o primeiro, em março, diria 20%
+ * e pareceria catástrofe; só o segundo esconde o tamanho do que falta.
+ *
+ * Ticket e clientes não aparecem: ticket médio do ano não é a média dos
+ * tickets mensais, e o mesmo cliente compra em vários meses — somar a coluna
+ * contaria a mesma oficina onze vezes.
+ */
+function linhaAnoSerie(serie, competenciaAtual) {
+  const ano = String(competenciaAtual || "").slice(0, 4);
+  if (!ano) return "";
+  const doAno = (serie || []).filter((r) => String(r.competence || "").slice(0, 4) === ano);
+  if (!doAno.length) return "";
+  const soma = (lista, campo) => lista.reduce((t, r) => t + (Number(r[campo]) || 0), 0);
+  const fechados = doAno.filter((r) => r.competence !== competenciaAtual);
+
+  const liquido = soma(doAno, "revenueNet");
+  const meta = soma(doAno, "revenueGoal");
+  const dev = soma(doAno, "returnsCommercial");
+  const dias = soma(doAno, "workingDays");
+  const pctAno = meta ? (liquido / meta) * 100 : null;
+  const metaFechada = soma(fechados, "revenueGoal");
+  const pctFechado = metaFechada ? (soma(fechados, "revenueNet") / metaFechada) * 100 : null;
+  const cor = (pct) => pct === null ? "var(--muted)"
+    : pct >= 95 ? "var(--good)" : pct >= 80 ? "#b06000" : "var(--bad)";
+
+  return `
+    <tr style="background:#f4f7f9;font-weight:700;border-bottom:2px solid #d8e0e8">
+      <td>${escapeHtml(ano)} · ano
+        <div class="text-small" style="color:var(--muted);font-weight:400">
+          ${doAno.length} ${doAno.length === 1 ? "mês" : "meses"}</div></td>
+      <td style="text-align:right">${currency(liquido)}</td>
+      <td style="text-align:right">${dias ? currency(liquido / dias) : "—"}
+        <div class="text-small" style="color:var(--muted);font-weight:400">${dias ? `${dias} dias` : ""}</div></td>
+      <td style="text-align:right;color:var(--muted)">${meta ? currency(meta) : "—"}</td>
+      <td style="text-align:right;color:${cor(pctAno)}">
+        ${pctAno === null ? "—" : `${pctAno.toFixed(0)}%`}
+        ${pctFechado === null ? "" : `<div class="text-small" style="font-weight:400;color:${cor(pctFechado)}"
+          title="Realizado dos meses fechados dividido pela meta desses mesmos meses">
+          ${pctFechado.toFixed(0)}% nos meses fechados</div>`}</td>
+      <td style="text-align:right">${currency(dev)}
+        <div style="font-size:10px;color:var(--muted);font-weight:400">${
+          liquido ? (dev / liquido * 100).toFixed(2) : "0.00"}%</div></td>
+      <td style="text-align:right;color:var(--muted)">—</td>
+      <td style="text-align:right;color:var(--muted)">—</td>
+      <td></td>
+    </tr>`;
 }
 
 /* ─── Atividade no CRM ───────────────────────────────────────────────────────
