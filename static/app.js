@@ -671,6 +671,13 @@ const PLACAR_TABS = ["meu-placar", "placar-equipe"];
 
 function allowedTabsForUser(user) {
   if (!user) return ["executivo"];
+  // Diretoria não passa pelo perfil de acesso: é do PAPEL. Assim nenhum perfil
+  // editado na tela consegue liberá-la para gerente ou vendedor por engano.
+  const base = allowedTabsForUserPerfil(user);
+  return ["Diretor", "Administrador", "Admin"].includes(user.role) ? ["diretoria", ...base] : base;
+}
+
+function allowedTabsForUserPerfil(user) {
   const withoutScore = (tabs) => (placarEnabled() ? tabs : tabs.filter((t) => !PLACAR_TABS.includes(t)));
   // Fonte de verdade: os módulos do perfil de acesso (configurável pela tela).
   if (Array.isArray(user.modules) && user.modules.length) return withoutScore(user.modules);
@@ -7722,6 +7729,7 @@ function switchTab(tab) {
   if (tab === "acessos" && !state.admin) loadAdmin();
   // A pesquisa é pontual: carrega só quando a pessoa abre a tela.
   if (tab === "crm-pesquisa" && !state.pesquisa) loadPesquisa();
+  if (tab === "diretoria") loadDiretoria();
   requestRender();
 }
 
@@ -22668,6 +22676,7 @@ function topbarTitle() {
     return { title: "Visão Executiva da Unidade", description: "Resultados, equipe, alertas e clientes em risco da sua unidade." };
   }
   const map = {
+    "diretoria":      { title: "Visão da Diretoria",      description: "Meta x realizado do ano por unidade e mês, crescimento e projeção — diretoria e sócios." },
     "executivo":      { title: "Visão Executiva",         description: "Panorama consolidado de resultados, metas e comparativos." },
     "vendedores":     { title: "Análise de Vendedores",   description: "Ranking, score e desempenho individual de vendedores." },
     "unidades":       { title: "Análise de Unidades",     description: "Comparativo de desempenho entre unidades." },
@@ -23104,6 +23113,7 @@ function dashboardView() {
   ].filter((t) => allowed.includes(t.id));
 
   const resultTabs = [
+    { id: "diretoria",  title: "Diretoria",  desc: "Meta x realizado do ano",  icon: "🏛️" },
     { id: "executivo",  title: "Executivo",  desc: "Panorama e KPIs",          icon: "📊" },
     { id: "vendedores", title: "Vendedores", desc: "Ranking e score",           icon: "👤" },
     { id: "resultados", title: "Painel de Resultados", desc: "Fato, causa e ação", icon: "🎯" },
@@ -23139,7 +23149,7 @@ function dashboardView() {
   // período de vários meses. Metas do Vendedor não tem competência nenhuma: a
   // meta vale até ser mudada, e um seletor de mês ali sugeriria que ela muda
   // com o mês.
-  const TELAS_SEM_COMPETENCIA = ["contatos", "reunioes", "visitas", "prospeccao",
+  const TELAS_SEM_COMPETENCIA = ["diretoria", "contatos", "reunioes", "visitas", "prospeccao",
                                  "administracao", "acessos", "importacoes",
                                  "meu-placar", "placar-equipe", "metas-vendedor"];
   // O vendedor não escolhe unidade nem vendedor (o escopo já força os dele),
@@ -23250,6 +23260,7 @@ function dashboardView() {
           ${state.activeTab === "contatos"      ? contatosView()       : ""}
           ${state.activeTab === "sem-vendedor"  ? semVendedorView()    : ""}
           ${state.activeTab === "crm-interacao" ? crmInteractionView() : ""}
+          ${state.activeTab === "diretoria"     ? diretoriaView()      : ""}
           ${state.activeTab === "executivo"     ? executivoView()      : ""}
           ${state.activeTab === "vendedores"    ? vendedoresView()     : ""}
           ${state.activeTab === "unidades"      ? unitsView()          : ""}
@@ -25268,4 +25279,372 @@ function mecWhatsCopiar() {
   campo.select();
   try { document.execCommand("copy"); addMessage("success", "Mensagem copiada."); }
   catch (e) { addMessage("warn", "Selecione o texto e copie à mão."); }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DIRETORIA — meta x realizado do ano, por unidade e por mês.
+//
+// Substitui a planilha "01_METAS GRUPO" para diretoria e sócios. Só Diretor e
+// Administrador veem (o backend recusa os demais). A leitura é em três
+// camadas, do resumo ao detalhe: (1) o ano em seis números, (2) as unidades
+// lado a lado, (3) a matriz mês a mês — e o detalhe da planilha por unidade
+// fica recolhido, para quem quiser conferir linha a linha.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function papelDiretoria() {
+  return ["Diretor", "Administrador", "Admin"].includes(state.user?.role);
+}
+
+async function loadDiretoria(ano) {
+  const alvo = ano || state.diretoria?.ano || new Date().getFullYear();
+  state.diretoria = { ...(state.diretoria || {}), ano: alvo, carregando: true, erro: "" };
+  requestRender();
+  try {
+    const dados = await api(`/api/diretoria/painel?ano=${alvo}`, { timeoutMs: 60000 });
+    state.diretoria = { ...state.diretoria, dados, carregando: false };
+  } catch (e) {
+    state.diretoria = { ...state.diretoria, carregando: false, erro: e.message };
+  }
+  requestRender();
+}
+
+function dirSet(chave, valor) {
+  state.diretoria = { ...(state.diretoria || {}), [chave]: valor };
+  requestRender();
+}
+
+async function salvarSupermetaDiretoria() {
+  const campo = document.getElementById("dir-supermeta");
+  const valor = Number(String(campo?.value || "").replace(",", "."));
+  if (!Number.isFinite(valor)) return;
+  try {
+    await api("/api/diretoria/supermeta", { method: "POST", body: JSON.stringify({ pct: valor / 100 }) });
+    await loadDiretoria(state.diretoria?.ano);
+  } catch (e) {
+    dirSet("erro", e.message);
+  }
+}
+
+// Formatação — milhar sem centavos: diretoria lê ordem de grandeza.
+function dirR(v) {
+  if (v === null || v === undefined) return "–";
+  return "R$ " + new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(v);
+}
+function dirMi(v) {
+  if (v === null || v === undefined) return "–";
+  const a = Math.abs(v);
+  if (a >= 1e6) return "R$ " + (v / 1e6).toFixed(2).replace(".", ",") + " mi";
+  if (a >= 1e3) return "R$ " + Math.round(v / 1e3) + " mil";
+  return dirR(v);
+}
+function dirK(v) {
+  if (v === null || v === undefined) return "–";
+  return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(v / 1000);
+}
+function dirP(v, casas = 1) {
+  if (v === null || v === undefined) return "–";
+  return (v * 100).toFixed(casas).replace(".", ",") + "%";
+}
+function dirCresc(v) {
+  if (v === null || v === undefined) return "–";
+  const s = v > 0 ? "+" : "";
+  return s + dirP(v);
+}
+
+// Farol de atingimento. Cor nunca sozinha: sempre com ícone e texto.
+function dirFarol(p) {
+  if (p === null || p === undefined) return { level: "neutral", label: "Sem base", icon: "–", color: "#5f6368", bg: "#f1f3f4" };
+  if (p >= 1) return { level: "good", label: "Na meta", icon: "▲", color: "#1e8e3e", bg: "#e6f4ea" };
+  if (p >= 0.9) return { level: "warn", label: "Atenção", icon: "◆", color: "#b06000", bg: "#fef7e0" };
+  return { level: "bad", label: "Abaixo", icon: "▼", color: "#c5221f", bg: "#fce8e6" };
+}
+function dirFarolCresc(v) {
+  if (v === null || v === undefined) return dirFarol(null);
+  if (v >= 0.05) return { level: "good", label: "Crescendo", icon: "▲", color: "#1e8e3e", bg: "#e6f4ea" };
+  if (v >= 0) return { level: "warn", label: "Estável", icon: "◆", color: "#b06000", bg: "#fef7e0" };
+  return { level: "bad", label: "Caindo", icon: "▼", color: "#c5221f", bg: "#fce8e6" };
+}
+function dirCelula(texto, farol, titulo) {
+  const f = farol || dirFarol(null);
+  const fundo = f.level === "neutral" ? "transparent" : f.bg;
+  return `<td title="${escapeHtml(titulo || "")}" style="text-align:right;background:${fundo};color:${f.level === "neutral" ? "var(--muted)" : f.color};font-weight:700;white-space:nowrap">
+    ${f.level === "neutral" ? "" : `<span style="font-size:9px">${f.icon}</span> `}${texto}</td>`;
+}
+
+const DIR_METRICAS = [
+  { id: "pct", rotulo: "% da meta", dica: "Mês fechado: realizado ÷ meta. Mês corrente: projeção ÷ meta." },
+  { id: "realizado", rotulo: "Realizado", dica: "Mês corrente mostra a PROJEÇÃO pelo ritmo de dias úteis." },
+  { id: "crescDia", rotulo: "Cresc. por dia útil", dica: "R$ por dia útil contra o mesmo mês do ano anterior — tira o efeito de calendário." },
+  { id: "gap", rotulo: "Diferença p/ meta", dica: "Realizado (ou projeção) menos a meta, em reais." },
+  { id: "exigido", rotulo: "Cresc. exigido pela meta", dica: "Quanto a meta pediu de crescimento sobre o mesmo mês do ano anterior." },
+];
+
+function dirCelulaMetrica(m, metrica) {
+  if (!m) return "<td></td>";
+  const corrente = m.situacao === "corrente";
+  const futuro = m.situacao === "futuro";
+  const marca = corrente ? " *" : "";
+  if (metrica === "pct") {
+    const p = corrente ? m.pctProjecao : m.pctMeta;
+    if (futuro) return `<td style="text-align:right;color:var(--muted)">${m.meta ? dirMi(m.meta) : "–"}</td>`;
+    return dirCelula(dirP(p) + marca, dirFarol(p), `Meta ${dirR(m.meta)} · Realizado ${dirR(m.realizado)} · Projeção ${dirR(m.projecao)}`);
+  }
+  if (metrica === "realizado") {
+    if (futuro) return `<td style="text-align:right;color:var(--muted)">–</td>`;
+    return `<td style="text-align:right;white-space:nowrap" title="Meta ${dirR(m.meta)}">${dirMi(m.projecao)}${marca}</td>`;
+  }
+  if (metrica === "crescDia") {
+    if (futuro) return `<td style="text-align:right;color:var(--muted)">–</td>`;
+    return dirCelula(dirCresc(m.crescDia) + marca, dirFarolCresc(m.crescDia),
+      `Ano anterior ${dirR(m.realizadoAnterior)} · crescimento do mês cheio ${dirCresc(m.crescReal)}`);
+  }
+  if (metrica === "gap") {
+    if (futuro || m.projecao === null || m.projecao === undefined || !m.meta) return `<td style="text-align:right;color:var(--muted)">–</td>`;
+    const g = m.projecao - m.meta;
+    return dirCelula((g >= 0 ? "+" : "") + dirMi(g) + marca, dirFarol(m.projecao / m.meta));
+  }
+  if (metrica === "exigido") {
+    return `<td style="text-align:right;white-space:nowrap">${dirCresc(m.crescExigido)}</td>`;
+  }
+  return "<td></td>";
+}
+
+function diretoriaView() {
+  if (!papelDiretoria()) {
+    return `<div class="panel padded-card">Esta visão é restrita à diretoria.</div>`;
+  }
+  const st = state.diretoria || {};
+  if (!st.dados && !st.carregando && !st.erro) { loadDiretoria(); }
+  if (!st.dados) {
+    return st.erro
+      ? `<div class="panel padded-card" style="color:var(--bad)">Não foi possível carregar: ${escapeHtml(st.erro)}</div>`
+      : `<div class="loader panel">Montando a visão da diretoria…</div>`;
+  }
+  const d = st.dados;
+  const g = d.grupo || {};
+  const metrica = st.metrica || "pct";
+  const anoAtual = new Date().getFullYear();
+  const anos = [anoAtual + 1, anoAtual, anoAtual - 1].filter((a) => a >= 2026);
+  const corrente = (d.grupoMeses || []).find((m) => m.situacao === "corrente");
+
+  // ── 1. O ano em seis números ───────────────────────────────────────────────
+  const kpis = `
+    <div class="kpi-grid">
+      ${kpiCard("Realizado no ano", dirMi(g.realizadoAno),
+                "Meta até hoje", dirMi(g.metaAteHoje), dirFarol(g.pctRitmo))}
+      ${kpiCard("% da meta até hoje", dirP(g.pctRitmo),
+                "Meses fechados", dirP(g.pctMetaFechada), dirFarol(g.pctRitmo))}
+      ${kpiCard("Projeção do ano", dirMi(g.projecaoAno),
+                "da meta anual", dirP(g.pctProjecaoAno), dirFarol(g.pctProjecaoAno))}
+      ${kpiCard(`Crescimento vs ${d.anoAnterior}`, dirCresc(g.crescPorDia),
+                "Mês cheio", dirCresc(g.crescMesmosMeses), dirFarolCresc(g.crescPorDia))}
+      ${kpiCard("Falta para a meta anual", dirMi(g.faltaMetaAno),
+                "Por dia útil", dirR(g.necessarioPorDia))}
+      ${kpiCard("Margem bruta do ano", dirP(g.margemAno),
+                "Devolução", dirP(g.devolucaoAno))}
+      ${corrente ? kpiCard(`${corrente.rotulo}/${d.ano} (em curso)`, dirP(corrente.pctProjecao),
+                "Projeção", dirMi(corrente.projecao), dirFarol(corrente.pctProjecao)) : ""}
+      ${kpiCard(`Supermeta do ano (+${dirP(d.supermetaPct, 2)})`, dirMi(g.supermetaAno),
+                "Projeção atinge", dirP(g.pctSupermetaAno))}
+    </div>`;
+
+  // ── Leitura automática ─────────────────────────────────────────────────────
+  const alertas = (d.alertas || []).length ? `
+    <div class="table-card">
+      <div class="section-title"><div><h3>Pontos de atenção</h3>
+        <div class="text-small">Gerados a partir dos números abaixo — servem de pauta para a reunião.</div></div></div>
+      <div class="stack" style="gap:6px;padding-top:6px">
+        ${d.alertas.map((a) => {
+          const f = a.nivel === "good" ? dirFarol(1) : a.nivel === "warn" ? dirFarol(0.95) : a.nivel === "bad" ? dirFarol(0.5) : dirFarol(null);
+          return `<div style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:${f.level === "neutral" ? "#f1f3f4" : f.bg}">
+            <span style="color:${f.color};font-weight:800">${f.icon}</span>
+            <span style="font-size:13px">${escapeHtml(a.texto)}</span></div>`;
+        }).join("")}
+      </div>
+    </div>` : "";
+
+  // ── 2. Unidades lado a lado ───────────────────────────────────────────────
+  const linhaUnidade = (u) => {
+    const r = u.resumo || {};
+    return `
+      <tr style="cursor:pointer" onclick="dirSet('aberta', state.diretoria.aberta === '${u.unidade}' ? null : '${u.unidade}')">
+        <td style="white-space:nowrap"><strong>${escapeHtml(u.rotulo)}</strong>
+          ${u.temMeta ? "" : '<div class="text-small" style="color:var(--muted)">implantação · sem meta</div>'}</td>
+        <td style="text-align:right">${u.temMeta ? dirMi(r.metaAno) : "–"}</td>
+        <td style="text-align:right">${dirMi(r.realizadoAno)}</td>
+        ${u.temMeta ? dirCelula(dirP(r.pctRitmo), dirFarol(r.pctRitmo), "Realizado ÷ meta proporcional até ontem") : "<td></td>"}
+        <td style="text-align:right">${dirMi(r.projecaoAno)}</td>
+        ${u.temMeta ? dirCelula(dirP(r.pctProjecaoAno), dirFarol(r.pctProjecaoAno)) : "<td></td>"}
+        ${dirCelula(dirCresc(r.crescPorDia), dirFarolCresc(r.crescPorDia), `Mês cheio: ${dirCresc(r.crescMesmosMeses)}`)}
+        <td style="text-align:right">${u.temMeta ? dirR(r.necessarioPorDia) : "–"}</td>
+        <td style="text-align:right">${dirP(r.margemAno)}</td>
+        <td style="text-align:right">${dirP(r.representatividade)}</td>
+      </tr>`;
+  };
+  const tabelaUnidades = `
+    <div class="table-card">
+      <div class="section-title"><div><h3>Unidades — acumulado de ${d.ano}</h3>
+        <div class="text-small">Clique numa unidade para abrir o detalhe mês a mês (mesmas linhas da planilha).</div></div></div>
+      <div class="table-wrap"><table class="table dir-compact dir-nowrap">
+        <thead><tr>
+          <th>Unidade</th><th style="text-align:right">Meta ano</th><th style="text-align:right">Realizado</th>
+          <th style="text-align:right" title="Realizado ÷ meta proporcional até ontem">% até hoje</th>
+          <th style="text-align:right" title="Meses fechados + mês atual projetado + meses futuros no ritmo dos últimos 3 meses">Projeção ano</th>
+          <th style="text-align:right">% proj.</th>
+          <th style="text-align:right" title="Por dia útil, meses fechados, contra o ano anterior">Cresc. vs ${d.anoAnterior}</th>
+          <th style="text-align:right" title="Quanto precisa vender por dia útil restante para fechar a meta anual">R$/dia p/ meta</th>
+          <th style="text-align:right">Margem</th><th style="text-align:right">Peso</th>
+        </tr></thead>
+        <tbody>
+          ${(d.unidades || []).map(linhaUnidade).join("")}
+          <tr style="border-top:2px solid var(--line);background:var(--panel-soft)">
+            <td><strong>Grupo</strong><div class="text-small" style="color:var(--muted)">unidades com meta</div></td>
+            <td style="text-align:right"><strong>${dirMi(g.metaAno)}</strong></td>
+            <td style="text-align:right"><strong>${dirMi(g.realizadoAno)}</strong></td>
+            ${dirCelula(dirP(g.pctRitmo), dirFarol(g.pctRitmo))}
+            <td style="text-align:right"><strong>${dirMi(g.projecaoAno)}</strong></td>
+            ${dirCelula(dirP(g.pctProjecaoAno), dirFarol(g.pctProjecaoAno))}
+            ${dirCelula(dirCresc(g.crescPorDia), dirFarolCresc(g.crescPorDia))}
+            <td style="text-align:right"><strong>${dirR(g.necessarioPorDia)}</strong></td>
+            <td style="text-align:right">${dirP(g.margemAno)}</td><td></td>
+          </tr>
+        </tbody>
+      </table></div>
+      ${st.aberta ? dirDetalheUnidade(d, st.aberta) : ""}
+    </div>`;
+
+  // ── 3. Matriz mês a mês ───────────────────────────────────────────────────
+  const meses = (d.grupoMeses || []);
+  const tri = d.trimestres || [];
+  const celTri = (t, unidade) => {
+    const x = unidade ? (t.unidades || []).find((y) => y.unidade === unidade) : t.grupo;
+    if (!x || (!x.meta && !x.realizado)) return "<td></td>";
+    if (metrica === "pct") return dirCelula(dirP(x.pctMeta) + (x.fechado ? "" : " *"), dirFarol(x.realizado === null ? null : x.pctMeta));
+    if (metrica === "realizado") return `<td style="text-align:right">${dirMi(x.realizado)}</td>`;
+    if (metrica === "crescDia") return dirCelula(dirCresc(x.crescReal), dirFarolCresc(x.crescReal), "Trimestre: crescimento do valor cheio");
+    if (metrica === "gap") return (x.realizado === null || !x.meta) ? "<td></td>" : dirCelula(dirMi(x.realizado - x.meta), dirFarol(x.pctMeta));
+    return "<td></td>";
+  };
+  const matriz = `
+    <div class="table-card">
+      <div class="section-title">
+        <div><h3>Mês a mês</h3>
+          <div class="text-small">${escapeHtml((DIR_METRICAS.find((x) => x.id === metrica) || {}).dica || "")}
+            ${corrente ? " · * mês em curso, projetado pelo ritmo de dias úteis." : ""}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${DIR_METRICAS.map((x) => `<button class="btn btn-sm ${x.id === metrica ? "btn-primary" : "btn-secondary"}"
+             onclick="dirSet('metrica','${x.id}')">${x.rotulo}</button>`).join("")}
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table dir-compact">
+        <thead><tr><th>Unidade</th>
+          ${meses.map((m) => `<th style="text-align:right">${m.rotulo}</th>`).join("")}
+        </tr></thead>
+        <tbody>
+          ${(d.unidades || []).map((u) => `
+            <tr><td style="white-space:nowrap">${escapeHtml(u.rotulo)}</td>
+              ${u.meses.map((m) => dirCelulaMetrica(m, metrica)).join("")}
+            </tr>`).join("")}
+          <tr style="border-top:2px solid var(--line);background:var(--panel-soft)"><td><strong>Grupo</strong></td>
+            ${meses.map((m) => dirCelulaMetrica(m, metrica)).join("")}
+          </tr>
+        </tbody>
+      </table></div>
+      ${metrica !== "exigido" ? `
+        <div class="text-small" style="margin:14px 0 4px;font-weight:700;color:var(--muted)">POR TRIMESTRE</div>
+        <div class="table-wrap"><table class="table dir-compact">
+          <thead><tr><th>Unidade</th>${tri.map((t) => `<th style="text-align:right">${t.rotulo}</th>`).join("")}</tr></thead>
+          <tbody>
+            ${(d.unidades || []).map((u) => `<tr><td style="white-space:nowrap">${escapeHtml(u.rotulo)}</td>${tri.map((t) => celTri(t, u.unidade)).join("")}</tr>`).join("")}
+            <tr style="border-top:2px solid var(--line);background:var(--panel-soft)"><td><strong>Grupo</strong></td>${tri.map((t) => celTri(t, null)).join("")}</tr>
+          </tbody>
+        </table></div>` : ""}
+    </div>`;
+
+  // ── Conferência e parâmetros ──────────────────────────────────────────────
+  const div = d.divergencias || [];
+  const conferencia = `
+    <details class="table-card">
+      <summary style="cursor:pointer;font-weight:700">Fontes, conferência com a planilha e supermeta
+        ${div.length ? `<span class="text-small" style="color:var(--warn)"> · ${div.length} diferença(s)</span>` : ""}</summary>
+      <div class="stack" style="padding-top:10px;gap:10px">
+        <div class="text-small">
+          ${Object.entries(d.fontes || {}).map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`).join("")}
+          <div style="margin-top:6px">Dados até <strong>${escapeHtml(d.ultimaCompetenciaComDado || "-")}</strong> · grupo sem Zona Norte no % (sem meta); o realizado total com ela é ${dirMi(g.realizadoTotalComImplantacao)}.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="text-small"><strong>Supermeta (% acima da meta)</strong></label>
+          <input id="dir-supermeta" type="text" value="${(Number(d.supermetaPct || 0) * 100).toFixed(2).replace(".", ",")}" style="width:90px">
+          <button class="btn btn-secondary btn-sm" onclick="salvarSupermetaDiretoria()">Salvar</button>
+        </div>
+        ${div.length ? `
+          <div class="table-wrap"><table class="table" style="font-size:12px">
+            <thead><tr><th>O quê</th><th>Unidade</th><th>Mês</th><th style="text-align:right">CRM</th><th style="text-align:right">Planilha</th><th>Leitura</th></tr></thead>
+            <tbody>${div.map((x) => `<tr><td>${escapeHtml(x.tipo)}</td><td>${escapeHtml(x.unidade)}</td><td>${escapeHtml(x.competencia)}</td>
+              <td style="text-align:right">${x.tipo === "DIAS_UTEIS" ? x.crm : dirR(x.crm)}</td>
+              <td style="text-align:right">${x.tipo === "DIAS_UTEIS" ? x.planilha : dirR(x.planilha)}</td>
+              <td class="text-small">${escapeHtml(x.texto)}</td></tr>`).join("")}</tbody>
+          </table></div>` : '<div class="text-small" style="color:var(--good)">CRM e planilha conferem.</div>'}
+      </div>
+    </details>`;
+
+  return `
+    <div class="stack">
+      <div class="form-card" style="padding:12px 18px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span style="font-size:12px;font-weight:700;color:var(--muted)">ANO</span>
+          <select onchange="loadDiretoria(Number(this.value))">
+            ${anos.map((a) => `<option value="${a}" ${a === d.ano ? "selected" : ""}>${a}</option>`).join("")}
+          </select>
+          <span class="text-small" style="color:var(--muted)">Comparado com ${d.anoAnterior} · dados até ${escapeHtml(d.ultimaCompetenciaComDado || "-")}</span>
+          <button class="btn btn-secondary btn-sm" onclick="loadDiretoria(state.diretoria.ano)" ${st.carregando ? "disabled" : ""}>
+            ${st.carregando ? "Atualizando…" : "Atualizar"}</button>
+          ${st.erro ? `<span class="text-small" style="color:var(--bad)">${escapeHtml(st.erro)}</span>` : ""}
+        </div>
+      </div>
+      ${kpis}
+      ${alertas}
+      ${tabelaUnidades}
+      ${matriz}
+      ${conferencia}
+    </div>`;
+}
+
+// Detalhe de uma unidade: as mesmas linhas da planilha, para conferir.
+function dirDetalheUnidade(d, unidade) {
+  const u = (d.unidades || []).find((x) => x.unidade === unidade);
+  if (!u) return "";
+  const A = d.anoAnterior, B = d.ano;
+  const linhas = [
+    [`Meta ${B}`, (m) => dirK(m.meta) + (m.fonteMeta === "planilha" ? " ᵖ" : "")],
+    [`Supermeta ${B}`, (m) => dirK(m.supermeta)],
+    [`Dias úteis ${B}`, (m) => m.diasUteis ?? "–"],
+    [`Meta por dia ${B}`, (m) => dirK(m.metaDia)],
+    [`Realizado ${B}`, (m) => m.situacao === "futuro" ? "–" : dirK(m.realizado)],
+    [`Real por dia ${B}`, (m) => dirK(m.realDia)],
+    [`Projeção do mês`, (m) => m.situacao === "corrente" ? dirK(m.projecao) : ""],
+    [`% meta`, (m) => dirCelula(dirP(m.situacao === "corrente" ? m.pctProjecao : m.pctMeta), dirFarol(m.situacao === "corrente" ? m.pctProjecao : m.pctMeta)), true],
+    [`% supermeta`, (m) => dirP(m.pctSupermeta)],
+    [`Margem bruta`, (m) => dirP(m.margem)],
+    [`Realizado ${A}`, (m) => dirK(m.realizadoAnterior)],
+    [`Dias úteis ${A}`, (m) => m.diasUteisAnterior ?? "–"],
+    [`Real por dia ${A}`, (m) => dirK(m.realDiaAnterior)],
+    [`Cresc. mês cheio`, (m) => dirCresc(m.crescReal)],
+    [`Cresc. por dia útil`, (m) => dirCelula(dirCresc(m.crescDia), dirFarolCresc(m.crescDia)), true],
+    [`Cresc. exigido pela meta`, (m) => dirCresc(m.crescExigido)],
+  ];
+  return `
+    <div style="margin-top:12px;border-top:1px dashed var(--line);padding-top:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>${escapeHtml(u.rotulo)} — detalhe mês a mês</strong>
+        <span class="text-small" style="color:var(--muted)">Valores em R$ mil · ᵖ = meta vinda da planilha (não cadastrada no CRM)</span>
+      </div>
+      <div class="table-wrap"><table class="table dir-compact">
+        <thead><tr><th></th>${u.meses.map((m) => `<th style="text-align:right">${m.rotulo}</th>`).join("")}</tr></thead>
+        <tbody>
+          ${linhas.map(([rot, fn, celula]) => `<tr><td style="white-space:nowrap"><strong>${rot}</strong></td>
+            ${u.meses.map((m) => celula ? fn(m) : `<td style="text-align:right;white-space:nowrap">${fn(m)}</td>`).join("")}</tr>`).join("")}
+        </tbody>
+      </table></div>
+    </div>`;
 }

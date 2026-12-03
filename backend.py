@@ -42,6 +42,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 import mes_cadastro  # mês de cadastro do cliente por faixa de código
+import diretoria  # meta x realizado do grupo — visão da diretoria
 import premiacao_pdf  # PDFs da premiação: relatório completo e pagamento
 
 
@@ -2059,6 +2060,7 @@ FEATURE_GATES: dict[str, str] = {"crm-cotacoes": "cotacoes"}
 DIFERENCIADO_SEED = ROOT_DIR / "seeds" / "diferenciado_inicial.csv"
 # Planilha antiga do Felipe (código do cliente x mês de cadastro), já em faixas.
 MES_CADASTRO_SEED = ROOT_DIR / "seeds" / "mes_cadastro_inicial.csv"
+DIRETORIA_SEED = ROOT_DIR / "seeds" / "diretoria_referencia.csv"
 
 
 def carregar_diferenciado_inicial(conn: sqlite3.Connection, company_id: int) -> None:
@@ -2400,6 +2402,21 @@ def delete_content_item(conn: sqlite3.Connection, company_id: int, user_id: int,
         raise ValueError("Conteúdo não encontrado.")
     conn.execute("DELETE FROM content_library WHERE id = ? AND company_id = ?", (item_id, company_id))
     audit_log(conn, company_id, user_id, "excluir", "content_library", str(item_id), {"title": row["title"]})
+
+
+PAPEIS_DIRETORIA = {"Diretor", "Administrador", "Admin"}
+
+
+def painel_diretoria(conn: sqlite3.Connection, company_id: int, ano: int) -> dict[str, Any]:
+    """Meta x realizado do ano para diretoria e sócios. Ver diretoria.py."""
+    diretoria.garantir_tabelas(conn)
+
+    def calendario(comp: str, unidade: str) -> dict[str, Any]:
+        return get_business_calendar(conn, company_id, comp, include_current_day=False,
+                                     unit_name=unidade)
+
+    return diretoria.painel(conn, company_id, int(ano), list(CANONICAL_UNITS), calendario,
+                            normalize_unit, today_in_brazil())
 
 
 def user_can_manage_users(conn: sqlite3.Connection, user: Any) -> bool:
@@ -3514,6 +3531,8 @@ def init_db() -> None:
         carregar_diferenciado_inicial(conn, company_id)
         mes_cadastro.garantir_tabela(conn)
         mes_cadastro.carregar_planilha_inicial(conn, company_id, MES_CADASTRO_SEED, now_iso())
+        diretoria.garantir_tabelas(conn)
+        diretoria.carregar_referencia_inicial(conn, company_id, DIRETORIA_SEED, now_iso())
 
         user = conn.execute("SELECT id FROM users WHERE username = ?", (DEFAULT_ADMIN_USER,)).fetchone()
         if not user:
@@ -30360,6 +30379,22 @@ class AppHandler(BaseHTTPRequestHandler):
                                  "margin": DEFAULT_MARGIN_TARGET},
                 }))
                 return
+            if path == "/api/diretoria/painel":
+                user = self._require_auth()
+                if not user:
+                    return
+                if user["role"] not in PAPEIS_DIRETORIA:
+                    self._set_headers(403)
+                    self.wfile.write(json_dumps({"error": "Visão restrita à diretoria."}))
+                    return
+                query = parse_qs(parsed.query)
+                ano = parse_int(query.get("ano", [""])[0]) or today_in_brazil().year
+                with closing(get_connection()) as conn:
+                    dados = painel_diretoria(conn, user["company_id"], ano)
+                    conn.commit()
+                self._set_headers(200)
+                self.wfile.write(json_dumps(dados))
+                return
             if path == "/api/clientes/mes-cadastro":
                 user = self._require_auth()
                 if not user or not self._require_admin_area(user):
@@ -32420,6 +32455,30 @@ class AppHandler(BaseHTTPRequestHandler):
                     )
                     conn.commit()
                 invalidate_dashboard_cache(user["company_id"])
+                self._set_headers(200)
+                self.wfile.write(json_dumps({"ok": True}))
+                return
+            if path == "/api/diretoria/supermeta":
+                user = self._require_auth()
+                if not user:
+                    return
+                if user["role"] not in PAPEIS_DIRETORIA:
+                    self._set_headers(403)
+                    self.wfile.write(json_dumps({"error": "Visão restrita à diretoria."}))
+                    return
+                payload = self._read_json()
+                try:
+                    with closing(get_connection()) as conn:
+                        diretoria.garantir_tabelas(conn)
+                        pct_novo = float(payload.get("pct"))
+                        diretoria.salvar_supermeta(conn, user["company_id"], pct_novo, now_iso())
+                        audit_log(conn, user["company_id"], user["id"], "update",
+                                  "diretoria_supermeta", "supermeta_pct", {"pct": pct_novo})
+                        conn.commit()
+                except (TypeError, ValueError) as erro:
+                    self._set_headers(400)
+                    self.wfile.write(json_dumps({"error": str(erro) or "Valor inválido."}))
+                    return
                 self._set_headers(200)
                 self.wfile.write(json_dumps({"ok": True}))
                 return
