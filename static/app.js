@@ -25599,6 +25599,8 @@ function diretoriaView() {
           <span class="text-small" style="color:var(--muted)">Comparado com ${d.anoAnterior} · dados até ${escapeHtml(d.ultimaCompetenciaComDado || "-")}</span>
           <button class="btn btn-secondary btn-sm" onclick="loadDiretoria(state.diretoria.ano)" ${st.carregando ? "disabled" : ""}>
             ${st.carregando ? "Atualizando…" : "Atualizar"}</button>
+          <button class="btn btn-primary btn-sm" onclick="downloadFile('/api/diretoria/resumo.pdf?ano=${d.ano}')">
+            📄 Baixar PDF resumo</button>
           ${st.erro ? `<span class="text-small" style="color:var(--bad)">${escapeHtml(st.erro)}</span>` : ""}
         </div>
       </div>

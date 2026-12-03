@@ -43,6 +43,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 import mes_cadastro  # mês de cadastro do cliente por faixa de código
 import diretoria  # meta x realizado do grupo — visão da diretoria
+import diretoria_pdf  # PDF-resumo da visão da diretoria
 import premiacao_pdf  # PDFs da premiação: relatório completo e pagamento
 
 
@@ -30378,6 +30379,26 @@ class AppHandler(BaseHTTPRequestHandler):
                     "defaults": {"calls": DEFAULT_CALLS_TARGET,
                                  "margin": DEFAULT_MARGIN_TARGET},
                 }))
+                return
+            if path == "/api/diretoria/resumo.pdf":
+                user = self._require_auth()
+                if not user:
+                    return
+                if user["role"] not in PAPEIS_DIRETORIA:
+                    self._set_headers(403)
+                    self.wfile.write(json_dumps({"error": "Visão restrita à diretoria."}))
+                    return
+                query = parse_qs(parsed.query)
+                ano = parse_int(query.get("ano", [""])[0]) or today_in_brazil().year
+                with closing(get_connection()) as conn:
+                    dados = painel_diretoria(conn, user["company_id"], ano)
+                    conn.commit()
+                gerado = datetime.now(APP_TIMEZONE).strftime("%d/%m/%Y %H:%M")
+                corpo = diretoria_pdf.resumo_diretoria(dados, gerado)
+                nome = f"diretoria-meta-x-realizado-{ano}-{today_in_brazil().isoformat()}"
+                self._set_headers(200, "application/pdf", {
+                    "Content-Disposition": f'attachment; filename="{nome}.pdf"'})
+                self.wfile.write(corpo)
                 return
             if path == "/api/diretoria/painel":
                 user = self._require_auth()
