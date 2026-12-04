@@ -29904,6 +29904,35 @@ def pesquisa_pessoas_esperadas(conn: sqlite3.Connection, company_id: int) -> lis
             "unidade": pesquisa.conteudo.chave_unidade(linha["base_unit"]) or "SEM UNIDADE",
             "papel": "GERENTE" if "GERENTE" in papel else "VENDEDOR",
         }
+
+    # Segunda fonte: contas de acesso do CRM. Gerente que não fatura pode não
+    # existir em people_records — é o caso do Roni (Zona Norte) e do Adailton
+    # (Xangri-Lá), que têm login, perfil e unidade vinculada e mesmo assim
+    # ficavam fora da conta. Só entra quem tem UMA unidade vinculada: quem tem
+    # várias é diretoria, e diretoria não responde pela unidade de ninguém.
+    for linha in conn.execute(
+            "SELECT username, full_name, linked_person_name, linked_units_json, role"
+            "  FROM users WHERE company_id = ? AND is_active = 1", (company_id,)):
+        perfil = normalize_upper(linha["role"] or "")
+        if "GERENTE" not in perfil and "VENDEDOR" not in perfil:
+            continue
+        nome = (normalize_whitespace(linha["linked_person_name"])
+                or normalize_whitespace(linha["full_name"])
+                or linha["username"])
+        chave = person_key(nome)
+        if not chave or chave in vistos:
+            continue
+        if chave in getattr(pesquisa.conteudo, "FORA_DA_PESQUISA", ()):
+            continue
+        unidades = linked_units_for_user(linha)
+        if len(unidades) != 1:
+            continue
+        vistos[chave] = {
+            "person_key": chave,
+            "person_name": nome,
+            "unidade": pesquisa.conteudo.chave_unidade(unidades[0]) or "SEM UNIDADE",
+            "papel": "GERENTE" if "GERENTE" in perfil else "VENDEDOR",
+        }
     return list(vistos.values())
 
 
