@@ -508,6 +508,8 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
                      "status": pesquisa["status"], "fechaEm": pesquisa["fecha_em"]},
         "unidade": unidade,
         "podeAdministrar": bool(ctx.get("pode_administrar")),
+        "podeAcompanhar": bool(ctx.get("pode_administrar"))
+                          or "GERENTE" in str(ctx.get("papel") or "").upper(),
         "unidades": unidades,
         "perguntas": perguntas,
         "opcoes": opcoes,

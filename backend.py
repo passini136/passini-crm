@@ -29878,6 +29878,33 @@ def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
     }
 
 
+def pesquisa_pessoas_esperadas(conn: sqlite3.Connection, company_id: int) -> list[dict[str, Any]]:
+    """Quem deveria responder a pesquisa: vendedor ou gerente ativo no cadastro.
+
+    Deduplicado por person_key — 27 das 64 pessoas têm cadastro repetido em
+    people_records e por id apareceriam duas vezes na lista de pendentes.
+    """
+    import pesquisa
+    vistos: dict[str, dict[str, Any]] = {}
+    for linha in conn.execute(
+            "SELECT person_name, role_classification, base_unit FROM people_records"
+            " WHERE company_id = ? AND is_active = 1"
+            "   AND (valid_to IS NULL OR valid_to = '')", (company_id,)):
+        papel = normalize_upper(linha["role_classification"] or "")
+        if "VENDEDOR" not in papel and "GERENTE" not in papel:
+            continue
+        chave = person_key(linha["person_name"])
+        if not chave or chave in vistos:
+            continue
+        vistos[chave] = {
+            "person_key": chave,
+            "person_name": linha["person_name"],
+            "unidade": pesquisa.conteudo.chave_unidade(linha["base_unit"]) or "SEM UNIDADE",
+            "papel": "GERENTE" if "GERENTE" in papel else "VENDEDOR",
+        }
+    return list(vistos.values())
+
+
 def rota_pesquisa(conn: sqlite3.Connection, user: Any, metodo: str, path: str,
                   dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     import pesquisa
@@ -29885,6 +29912,19 @@ def rota_pesquisa(conn: sqlite3.Connection, user: Any, metodo: str, path: str,
     if not ctx["person_key"]:
         return 403, {"error": "Nao consegui identificar voce no cadastro de pessoas. "
                               "Fale com a Diretoria Comercial."}
+    if metodo == "GET" and path == "/api/crm/pesquisa/adesao":
+        # Gerente vê a própria unidade; quem gerencia usuários vê todas. Vendedor
+        # não vê — a lista tem nome de quem não respondeu e isso é conversa de
+        # gestor, não placar de corredor.
+        eh_gerente = "GERENTE" in normalize_upper(ctx.get("papel") or "")
+        if not ctx["pode_administrar"] and not eh_gerente:
+            return 403, {"error": "Essa visão é da gerência."}
+        pessoas = pesquisa_pessoas_esperadas(conn, user["company_id"])
+        if not ctx["pode_administrar"]:
+            pessoas = [p for p in pessoas if p["unidade"] == ctx["unidade"]]
+        corpo = pesquisa.adesao(conn, user["company_id"], pessoas)
+        corpo["escopo"] = "empresa" if ctx["pode_administrar"] else ctx["unidade"]
+        return 200, corpo
     return pesquisa.rota(conn, ctx, metodo, path, dados)
 
 

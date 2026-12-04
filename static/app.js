@@ -8264,6 +8264,71 @@ async function loadPesquisa(silencioso, unidade) {
   }
 }
 
+async function loadPesqAdesao() {
+  state.pesquisa.adesao = { carregando: true };
+  requestRender();
+  try {
+    state.pesquisa.adesao = await api("/api/crm/pesquisa/adesao", { timeoutMs: 30000 });
+  } catch (e) {
+    state.pesquisa.adesao = { erro: e.message };
+  }
+  requestRender();
+}
+
+function pesqVerAcompanhamento(ligado) {
+  state.pesquisa.ui.acompanhamento = ligado;
+  if (ligado && !state.pesquisa.adesao) loadPesqAdesao();
+  else requestRender();
+}
+
+/**
+ * Quem respondeu e quem falta, por unidade.
+ *
+ * Existe para o gerente cobrar nome a nome em vez de mandar recado para o
+ * grupo inteiro — recado para todos não move quem já respondeu nem constrange
+ * quem falta. Vendedor não vê esta tela: a lista tem nome de quem não
+ * respondeu, e isso é conversa de gestor.
+ */
+function pesqAdesaoView() {
+  const a = state.pesquisa.adesao;
+  if (!a || a.carregando) return `<div class="pesq-vazio">Carregando o acompanhamento…</div>`;
+  if (a.erro) return `<div class="pesq-erro">${escapeHtml(a.erro)}</div>`;
+  if (!a.disponivel) return `<div class="pesq-aviso">Pesquisa não encontrada.</div>`;
+  const unidades = Object.entries(a.unidades || {}).sort((x, y) => x[0].localeCompare(y[0]));
+  if (!unidades.length) return `<div class="pesq-vazio">Nenhuma pessoa no cadastro para esta visão.</div>`;
+  const total = unidades.reduce((t, [, b]) => t + b.total, 0);
+  const enviados = unidades.reduce((t, [, b]) => t + b.enviados, 0);
+  const abertos = unidades.reduce((t, [, b]) => t + b.emAndamento, 0);
+  return `
+    <div class="pesq-cab" style="margin-top:4px">
+      <h3>Quem respondeu · ${escapeHtml(a.escopo === "empresa" ? "todas as unidades" : a.escopo)}</h3>
+      ${pesqPill(enviados, total, total, "enviaram")}
+    </div>
+    <div class="pesq-dica">${abertos} ${abertos === 1 ? "pessoa começou e não enviou" : "pessoas começaram e não enviaram"}.
+      Quem está pela metade costuma ter travado no envio — vale ligar, não só mandar no grupo.</div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Unidade</th><th style="text-align:right">Enviaram</th>
+        <th style="text-align:right">Pela metade</th><th style="text-align:right">Total</th>
+        <th style="text-align:right">%</th><th>Quem falta</th></tr></thead>
+      <tbody>
+        ${unidades.map(([unidade, b]) => `
+          <tr>
+            <td><strong>${escapeHtml(unidade)}</strong></td>
+            <td style="text-align:right">${b.enviados}</td>
+            <td style="text-align:right">${b.emAndamento || ""}</td>
+            <td style="text-align:right">${b.total}</td>
+            <td style="text-align:right;font-weight:700;color:${
+              b.percentual >= 80 ? "#1e8a4c" : b.percentual >= 50 ? "#b06000" : "#c0392b"}">
+              ${b.percentual.toFixed(0)}%</td>
+            <td class="text-small">${b.pendentes.length
+              ? escapeHtml(b.pendentes.join(" · ")) : "<span style=\"color:#1e8a4c\">todos responderam</span>"}</td>
+          </tr>`).join("")}
+      </tbody></table></div>
+    <div class="pesq-dica" style="margin-top:10px">Conta vendedores e gerentes ativos no cadastro.
+      Abaixo de 80% numa unidade, a leitura daquela unidade não se sustenta.</div>
+    <div style="margin-top:12px"><button class="pesq-btn" onclick="loadPesqAdesao()">Atualizar</button></div>`;
+}
+
 function pesqNomeFrota(nome) {
   return String(nome || "")
     .replace(/^VOLKSWAGEN /, "VW ")
@@ -8627,6 +8692,21 @@ function pesqVoltar() {
   requestRender();
 }
 
+function pesqRodape() {
+  const ui = state.pesquisa.ui;
+  return `
+    <div class="pesq-rodape">
+      ${ui.tela > 1 ? `<button class="pesq-btn" onclick="pesqVoltar()">← Voltar</button>` : ""}
+      <button class="pesq-btn" ${ui.salvando ? "disabled" : ""}
+        onclick="pesqSalvar(false)">Guardar e sair</button>
+      ${ui.tela === 6
+        ? `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
+             onclick="pesqEnviar()">${ui.salvando ? "Enviando…" : "Enviar pesquisa"}</button>`
+        : `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
+             onclick="pesqAvancar()">Avançar →</button>`}
+    </div>`;
+}
+
 function pesquisaView() {
   if (state.ui.loading.pesquisa && !state.pesquisa) return `<div class="panel">Carregando…</div>`;
   const p = state.pesquisa;
@@ -8642,12 +8722,15 @@ function pesquisaView() {
     return `<div class="panel pesq"><div class="pesq-topo-linha"><h2>Pesquisa de Prioridades 2027</h2></div>
       <div class="pesq-aviso">${escapeHtml(p.motivo || "")}</div></div>`;
   }
-  if (p.rascunho?.finalizado) {
+  if (p.rascunho?.finalizado && !p.ui.acompanhamento) {
     return `<div class="panel pesq" style="text-align:center;padding:44px 24px">
       <div style="font-size:46px">✅</div>
       <div class="pesq-pergunta" style="margin:10px 0 6px">Pesquisa enviada</div>
       <div class="pesq-dica" style="max-width:420px;margin:0 auto">Obrigado. As respostas entram no
-        plano de compras, nas promoções da ${escapeHtml(p.unidade || "sua unidade")} e no seu PDI de janeiro.</div></div>`;
+        plano de compras, nas promoções da ${escapeHtml(p.unidade || "sua unidade")} e no seu PDI de janeiro.</div>
+      ${p.podeAcompanhar ? `<div style="margin-top:20px">
+        <button class="pesq-btn" onclick="pesqVerAcompanhamento(true)">Ver quem respondeu</button></div>` : ""}
+      </div>`;
   }
   const ui = p.ui;
   const corpo = ui.tela === 1 ? pesqTelaFrotas()
@@ -8672,17 +8755,13 @@ function pesquisaView() {
         </div>
         <div class="pesq-passo-txt">Passo ${ui.tela} de 6</div>
       </div>
-      ${corpo}
-      <div class="pesq-rodape">
-        ${ui.tela > 1 ? `<button class="pesq-btn" onclick="pesqVoltar()">← Voltar</button>` : ""}
-        <button class="pesq-btn" ${ui.salvando ? "disabled" : ""}
-          onclick="pesqSalvar(false)">Guardar e sair</button>
-        ${ui.tela === 6
-          ? `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
-               onclick="pesqEnviar()">${ui.salvando ? "Enviando…" : "Enviar pesquisa"}</button>`
-          : `<button class="pesq-btn primario" ${ui.salvando ? "disabled" : ""}
-               onclick="pesqAvancar()">Avançar →</button>`}
-      </div>
+      ${p.podeAcompanhar ? `<div style="margin:10px 0">
+        <button class="pesq-btn" style="padding:7px 14px;font-size:14px"
+          onclick="pesqVerAcompanhamento(${ui.acompanhamento ? "false" : "true"})">
+          ${ui.acompanhamento ? "← Voltar para a pesquisa" : "Ver quem respondeu"}</button></div>` : ""}
+      ${ui.acompanhamento ? pesqAdesaoView() : ""}
+      ${ui.acompanhamento ? "" : corpo}
+      ${ui.acompanhamento ? "" : pesqRodape()}
     </div>`;
 }
 

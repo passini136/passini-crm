@@ -50,28 +50,6 @@ def carregar_env(caminho: str = "") -> Path | None:
     return None
 
 
-def pessoas_esperadas(conn, company_id, backend, pesquisa):
-    """Quem deveria responder: vendedores e gerentes ativos, por person_key."""
-    vistos = {}
-    for linha in conn.execute(
-            "SELECT person_name, role_classification, base_unit FROM people_records"
-            " WHERE company_id = ? AND is_active = 1"
-            "   AND (valid_to IS NULL OR valid_to = '')", (company_id,)):
-        papel = backend.normalize_upper(linha["role_classification"] or "")
-        if "VENDEDOR" not in papel and "GERENTE" not in papel:
-            continue
-        chave = backend.person_key(linha["person_name"])
-        if not chave or chave in vistos:
-            continue
-        vistos[chave] = {
-            "person_key": chave,
-            "person_name": linha["person_name"],
-            "unidade": pesquisa.conteudo.chave_unidade(linha["base_unit"]) or "SEM UNIDADE",
-            "papel": "GERENTE" if "GERENTE" in papel else "VENDEDOR",
-        }
-    return list(vistos.values())
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Relatório da Pesquisa de Prioridades 2027")
     ap.add_argument("--adesao", action="store_true", help="só a adesão, na tela")
@@ -97,7 +75,7 @@ def main() -> int:
         ajustadas = pesquisa.normalizar_unidades(conn)
         if ajustadas:
             print(f"(unidade normalizada em {ajustadas} resposta(s))")
-        pessoas = pessoas_esperadas(conn, company_id, backend, pesquisa)
+        pessoas = backend.pesquisa_pessoas_esperadas(conn, company_id)
         resumo = pesquisa.adesao(conn, company_id, pessoas)
 
         print(f"Pesquisa: {survey['titulo']} · {survey['status']}"
