@@ -407,13 +407,35 @@ def _resposta(conn: sqlite3.Connection, survey_id: int, person_key: str,
               unidade, papel, iniciado_em, atualizado_em)
            VALUES (?,?,?,?,?,?,?,?,?)""",
         (survey_id, ctx.get("company_id"), person_key, ctx.get("person_name", ""),
-         ctx.get("people_record_id"), ctx.get("unidade", ""), ctx.get("papel", ""),
-         _agora(), _agora()),
+         ctx.get("people_record_id"), conteudo.chave_unidade(ctx.get("unidade")),
+         ctx.get("papel", ""), _agora(), _agora()),
     )
     conn.commit()
     return conn.execute(
         "SELECT * FROM survey_response WHERE survey_id = ? AND person_key = ?",
         (survey_id, person_key)).fetchone()
+
+
+def normalizar_unidades(conn: sqlite3.Connection) -> int:
+    """Põe as respostas já gravadas na mesma chave de unidade.
+
+    Quem respondeu antes desta correção guardou a unidade como o cadastro
+    escreve ("01 MATRIZ", "ZONA SUL"). Sem isso, a consolidação mostraria a
+    mesma unidade em duas linhas, cada uma com parte das respostas.
+    """
+    ajustadas = 0
+    for linha in conn.execute(
+            "SELECT DISTINCT unidade FROM survey_response WHERE unidade <> ''"):
+        bruta = linha[0]
+        canonica = conteudo.chave_unidade(bruta)
+        if canonica and canonica != bruta:
+            cur = conn.execute(
+                "UPDATE survey_response SET unidade = ? WHERE unidade = ?",
+                (canonica, bruta))
+            ajustadas += cur.rowcount
+    if ajustadas:
+        conn.commit()
+    return ajustadas
 
 
 def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
