@@ -53,6 +53,8 @@ def carregar_env(caminho: str = "") -> Path | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Relatório da Pesquisa de Prioridades 2027")
     ap.add_argument("--adesao", action="store_true", help="só a adesão, na tela")
+    ap.add_argument("--pessoas", action="store_true",
+                    help="lista o cadastro ativo e diz quem entra na conta da pesquisa")
     ap.add_argument("--env", default="")
     ap.add_argument("--company", type=int, default=0)
     args = ap.parse_args()
@@ -71,6 +73,28 @@ def main() -> int:
         if survey is None:
             print("Pesquisa não encontrada.")
             return 1
+        if args.pessoas:
+            print(f"{'NOME':<44}{'PAPEL':<22}{'UNIDADE':<14}{'CONTA?':<8}CHAVE")
+            vistos = {}
+            for linha in conn.execute(
+                    "SELECT person_name, role_classification, base_unit, is_active, valid_to"
+                    "  FROM people_records WHERE company_id = ? ORDER BY person_name",
+                    (company_id,)):
+                papel = backend.normalize_upper(linha["role_classification"] or "")
+                ativo = linha["is_active"] == 1 and not (linha["valid_to"] or "")
+                conta = ativo and ("VENDEDOR" in papel or "GERENTE" in papel)
+                chave = backend.person_key(linha["person_name"])
+                marca = "SIM" if conta else ("inativo" if not ativo else "não")
+                if conta and chave in vistos:
+                    marca = "DUPLICADO"
+                elif conta:
+                    vistos[chave] = linha["person_name"]
+                print(f"{(linha['person_name'] or '')[:43]:<44}"
+                      f"{(linha['role_classification'] or '(sem papel)')[:21]:<22}"
+                      f"{(linha['base_unit'] or '(sem unidade)')[:13]:<14}{marca:<8}{chave}")
+            print(f"\nNa conta da pesquisa: {len(vistos)} pessoa(s)")
+            return 0
+
         sid = survey["id"]
         ajustadas = pesquisa.normalizar_unidades(conn)
         if ajustadas:
