@@ -265,12 +265,15 @@ FROTAS_LOCAIS = {
 # Quem não entra na conta da pesquisa, mesmo cadastrado como vendedor ou
 # gerente (decisão do Felipe em 04/12/2026). A chave é a person_key, como o
 # backend a calcula — o nome em maiúsculas, sem o sufixo entre parênteses.
-# Matheus saiu daqui porque foi desativado no cadastro em 04/12/2026, e o
-# filtro já ignora quem está inativo. Ele tinha DOIS cadastros, um grafado
-# "RODINEI" e outro "RODRINEI" — se algum dia for reativado, voltará a contar
-# duas vezes enquanto o nome não for corrigido.
+# Desativar a CONTA DE ACESSO não tira ninguém daqui: a lista de quem deve
+# responder sai do cadastro de pessoas, e lá o Matheus continua ativo em DOIS
+# registros, um grafado "RODINEI" e outro "RODRINEI" (o mesmo nome escrito de
+# dois jeitos vira duas pessoas em tudo que agrupa por nome). Por isso as duas
+# chaves ficam aqui até o cadastro de pessoas ser corrigido.
 FORA_DA_PESQUISA = {
     "GLADIR ROHR",
+    "MATHEUS RODINEI FLORES PEREIRA",
+    "MATHEUS RODRINEI FLORES PEREIRA",
 }
 
 
