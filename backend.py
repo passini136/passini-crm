@@ -29896,6 +29896,8 @@ def pesquisa_pessoas_esperadas(conn: sqlite3.Connection, company_id: int) -> lis
         chave = person_key(linha["person_name"])
         if not chave or chave in vistos:
             continue
+        if chave in getattr(pesquisa.conteudo, "FORA_DA_PESQUISA", ()):
+            continue
         vistos[chave] = {
             "person_key": chave,
             "person_name": linha["person_name"],

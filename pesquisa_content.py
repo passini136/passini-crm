@@ -262,6 +262,19 @@ FROTAS_LOCAIS = {
     ],
 }
 
+# Quem não entra na conta da pesquisa, mesmo cadastrado como vendedor ou
+# gerente (decisão do Felipe em 04/12/2026). A chave é a person_key, como o
+# backend a calcula — o nome em maiúsculas, sem o sufixo entre parênteses.
+# MATHEUS aparece duas vezes porque um dos cadastros grafa "RODRINEI" e o
+# outro "RODINEI": são a mesma pessoa, e enquanto o cadastro não for corrigido
+# as duas chaves precisam estar aqui.
+FORA_DA_PESQUISA = {
+    "MATHEUS RODINEI FLORES PEREIRA",
+    "MATHEUS RODRINEI FLORES PEREIRA",
+    "GLADIR ROHR",
+}
+
+
 # Chave de unidade. O CRM e o Radar escrevem o nome da unidade de jeitos
 # diferentes: o CRM normaliza Porto Alegre como "ZONA SUL" e "ZONA NORTE", com
 # espaço, e guarda prefixo numérico em alguns cadastros ("04 PORTO ALEGRE"); o
