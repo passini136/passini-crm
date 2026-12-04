@@ -518,7 +518,12 @@ async function api(path, options = {}) {
   if (!response.ok) {
     if (contentType.includes("application/json")) {
       const error = await response.json();
-      throw new Error(error.error || "Erro na operação");
+      // O corpo do erro pode trazer detalhes além da frase (ex.: a lista de
+      // pendências da pesquisa). Sem anexar, quem chama só recebia
+      // "Faltou responder:" — e a pessoa ficava sem saber O QUÊ.
+      const falha = new Error(error.error || "Erro na operação");
+      falha.payload = error;
+      throw falha;
     }
     throw new Error("Erro na operação");
   }
@@ -8656,6 +8661,7 @@ async function pesqEnviar() {
     await loadPesquisa(true);
   } catch (e) {
     ui.erro = e.message;
+    ui.pendencias = (e.payload && e.payload.pendencias) || [];
     ui.salvando = false;
     requestRender();
   }
