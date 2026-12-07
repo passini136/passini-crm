@@ -5294,6 +5294,86 @@ def delete_competence_data(
     return removidas
 
 
+def consolidar_linhas_por_cliente(rows: list[dict[str, Any]], competence: str) -> list[dict[str, Any]]:
+    """Consolidado por cliente: UMA linha por cliente, somando o que vier.
+
+    Até nov/2026 o Alfa exportava o consolidado com uma linha por cliente. Na
+    versão nova (dez/2026) ele vem por cliente × item — 59 linhas para o mesmo
+    cliente no mês. A tabela crm_client_summary tem UNIQUE por cliente no mês:
+    sem somar antes, a primeira linha entrava e as outras eram descartadas como
+    "repetidas", em silêncio, e o faturamento do cliente encolhia para o valor
+    de um item.
+
+    Regras:
+      * valores (bruto, desconto, frete, devolução, líquido, %venda): somados;
+      * vendedor: o de MAIOR líquido no cliente (17 de 688 clientes de nov/26
+        compraram com mais de um vendedor) — a linha é do cliente, não da venda;
+      * ULT.COMPRA: a mais recente; cidade: a do vendedor escolhido;
+      * Mes Ano: o arquivo é exportado por competência. Linha de outro mês com
+        venda é recusada (o arquivo é de outro período); linha de mês antigo que
+        é só devolução entra no mês do arquivo, que é quando ela aconteceu.
+
+    Arquivo no formato antigo (uma linha por cliente, sem Mes Ano) passa igual.
+    """
+    if not rows:
+        return rows
+    if "Vendedor" not in rows[0] and "VENDEDOR" not in {k.upper() for k in rows[0] if k}:
+        raise ValueError(
+            "O consolidado veio SEM a coluna Vendedor. Sem ela o cliente fica sem "
+            "vendedor no mês e a positivação por vendedor zera. Reexporte o "
+            "consolidado do Alfa com a coluna Vendedor. Nada foi alterado.")
+    alvo = competence or ""
+    outros_meses: Counter = Counter()
+    grupos: dict[str, dict[str, Any]] = {}
+    ordem: list[str] = []
+    for row in rows:
+        codigo = normalize_whitespace(row.get("CODIGO"))
+        if not codigo:
+            continue
+        mes_ano = normalize_whitespace(row.get("Mes Ano") or row.get("MES ANO"))
+        comp_linha = ""
+        if re.fullmatch(r"\d{2}/\d{4}", mes_ano):
+            comp_linha = f"{mes_ano[3:]}-{mes_ano[:2]}"
+        liquido = parse_decimal(row.get("Liquido"))
+        so_devolucao = (parse_decimal(row.get("Quant.")) <= 0
+                        and parse_decimal(row.get("QTD. Dev.")) > 0)
+        if comp_linha and alvo and comp_linha != alvo and not so_devolucao:
+            outros_meses[comp_linha] += 1
+            continue
+        g = grupos.get(codigo)
+        if g is None:
+            g = {"CODIGO": codigo, "CLIENTE": normalize_whitespace(row.get("CLIENTE")),
+                 "valores": defaultdict(float), "vendedores": defaultdict(float),
+                 "cidade_por_vendedor": {}, "ult": None, "ult_txt": ""}
+            grupos[codigo] = g
+            ordem.append(codigo)
+        for col in ("Bruto", "Desconto", "Frete", "QTD. Dev.", "vlr. dev.", "Liquido", "%venda"):
+            g["valores"][col] += parse_decimal(row.get(col))
+        vendedor = normalize_whitespace(row.get("Vendedor"))
+        g["vendedores"][vendedor] += liquido
+        if vendedor and normalize_whitespace(row.get("Cidade")):
+            g["cidade_por_vendedor"].setdefault(vendedor, row.get("Cidade"))
+        dt = parse_datetime_flexible(row.get("ULT.COMPRA"))
+        if dt and (g["ult"] is None or dt > g["ult"]):
+            g["ult"], g["ult_txt"] = dt, row.get("ULT.COMPRA")
+    if outros_meses:
+        meses = ", ".join(f"{m} ({n} linhas)" for m, n in sorted(outros_meses.items()))
+        raise ValueError(
+            f"O consolidado de {alvo} traz vendas de outro mês: {meses}. Exporte o "
+            f"consolidado do Alfa UMA competência por arquivo. Nada foi alterado.")
+    saida: list[dict[str, Any]] = []
+    for codigo in ordem:
+        g = grupos[codigo]
+        vendedor = max(g["vendedores"].items(), key=lambda kv: kv[1])[0] if g["vendedores"] else ""
+        cidade = g["cidade_por_vendedor"].get(vendedor) or next(iter(g["cidade_por_vendedor"].values()), "")
+        linha = {"CODIGO": codigo, "CLIENTE": g["CLIENTE"], "Vendedor": vendedor,
+                 "Cidade": cidade, "ULT.COMPRA": g["ult_txt"]}
+        for col, v in g["valores"].items():
+            linha[col] = f"{v:.2f}".replace(".", ",")
+        saida.append(linha)
+    return saida
+
+
 def import_package(
     conn: sqlite3.Connection,
     company_id: int,
@@ -5352,6 +5432,23 @@ def import_package(
                 f"arquivo foram atualizados e o restante continua lá. Se a redução "
                 f"for real, reexporte o catálogo completo do Alfa."
             )
+
+    # Mesma régua para o CADASTRO DE CLIENTES. Em dez/2026, na troca de versão
+    # do Alfa, o relatório de pessoas saiu só com o cabeçalho: importado, ele
+    # apagaria os 100 mil clientes e só avisaria depois. Agora o arquivo pequeno
+    # demais vira atualização (só grava o que veio) e a base fica intacta.
+    clients_guard_msg = ""
+    if "cadastro_clientes" in replace_types:
+        clientes_novo = int((preview.get("rowCounts") or {}).get("cadastro_clientes") or 0)
+        if clientes_novo == 0 or (clients_before and clientes_novo < clients_before * 0.7):
+            replace_types.discard("cadastro_clientes")
+            clients_guard_msg = (
+                f"O cadastro de clientes enviado tem {clientes_novo} cliente(s) e a base "
+                f"tem {clients_before}. Por segurança NÃO substituí a base"
+                + (": o arquivo veio vazio — confira o filtro no Alfa." if clientes_novo == 0 else
+                   ": só os clientes do arquivo foram atualizados. Lembre que o cadastro vem "
+                   "em DOIS arquivos e os dois precisam ir juntos."))
+            print(f"[import] {clients_guard_msg}", flush=True)
 
     if actual_action == "substituir":
         rows_replaced_by_type = delete_competence_data(conn, company_id, competence, replace_types)
@@ -5641,6 +5738,7 @@ def import_package(
                     ),
                 )
         elif kind == "faturamento_cliente_consolidado":
+            rows = consolidar_linhas_por_cliente(rows, competence)
             for row in rows:
                 client_code = normalize_whitespace(row.get("CODIGO"))
                 client_name = normalize_whitespace(row.get("CLIENTE"))
@@ -6077,6 +6175,9 @@ def import_package(
     if catalog_guard_msg:
         result["warning"] = ((result.get("warning") + " · ") if result.get("warning")
                              else "") + catalog_guard_msg
+    if clients_guard_msg:
+        result["warning"] = ((result.get("warning") + " · ") if result.get("warning")
+                             else "") + clients_guard_msg
     if catalog_new_total or catalog_updated_total:
         result["catalogNew"] = catalog_new_total
         result["catalogUpdated"] = catalog_updated_total
