@@ -187,6 +187,22 @@ AUTO_IMPORT_FOLDERS = [
              "não precisa do mês no nome do arquivo."},
 ]
 
+# ORDEM DE IMPORTAÇÃO — quem clica em "Importar" larga tudo nas pastas de uma
+# vez, então a ordem é do sistema, não de quem importa. Cadastros primeiro:
+#   1. catálogo  — o faturamento novo do Alfa (dez/2026) não traz o código do
+#                  item; ele é achado pelo "Antigo" NO CATÁLOGO. Catálogo
+#                  depois do faturamento deixaria o código vazio até a próxima
+#                  importação.
+#   2. clientes  — carteira e consolidado casam pelo código do cliente.
+#   3. faturamento detalhado → 4. consolidado → 5. custo x venda (oficial)
+#   6. devoluções → 7. estoque (fotografia, não depende de nada).
+# A lista acima continua com a ordem de leitura do código; quem manda na
+# execução (e na tela) é esta.
+ORDEM_AUTO_IMPORT = ["catalogo", "crm-clientes", "faturamento", "crm-faturamento-consolidado",
+                     "custo-venda", "devolucao-garantia", "estoque"]
+AUTO_IMPORT_FOLDERS.sort(key=lambda c: ORDEM_AUTO_IMPORT.index(c["folder"])
+                         if c["folder"] in ORDEM_AUTO_IMPORT else len(ORDEM_AUTO_IMPORT))
+
 # Ordem canônica das unidades (inclui unidades sem dados ainda, ex: Zona Norte)
 CANONICAL_UNITS: list[str] = [
     "MATRIZ",
