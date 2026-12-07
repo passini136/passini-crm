@@ -1438,7 +1438,19 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         # saía do balde e caía sobre o litro vendido. Fica NULL nas linhas
         # antigas; só reimportar o mês traz o código dele.
         conn.execute("ALTER TABLE fact_sales_detail ADD COLUMN item_code TEXT")
+    if bool(sales_columns) and "old_code" not in sales_columns:
+        # "Antigo" do faturamento. Na versão nova do Alfa (dez/2026) a coluna E
+        # (código do item) sumiu do relatório; o Antigo é a ponte até o código
+        # pelo cadastro de itens. Guardado na linha para dar para preencher o
+        # código depois, quando o cadastro chegar atrasado.
+        conn.execute("ALTER TABLE fact_sales_detail ADD COLUMN old_code TEXT")
     catalog_columns = {row["name"] for row in conn.execute("PRAGMA table_info(item_catalog)").fetchall()}
+    if catalog_columns and "old_code" not in catalog_columns:
+        # ANTIGO do relatório de itens: chave de conversão Antigo → código.
+        conn.execute("ALTER TABLE item_catalog ADD COLUMN old_code TEXT")
+    if catalog_columns:
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_item_catalog_old_code "
+                     "ON item_catalog(company_id, old_code)")
     if catalog_columns and "item_name" not in catalog_columns:
         # "JUNTA HOMOCINETICA LADO RODA 22 IN" é o que o vendedor lê e fala;
         # o catálogo só tem TIPO + SUB DESCRICAO separados.
@@ -5294,6 +5306,57 @@ def delete_competence_data(
     return removidas
 
 
+def mapa_antigo_para_codigo(conn: sqlite3.Connection, company_id: int) -> dict[str, list[tuple[str, str]]]:
+    """ANTIGO → [(código, marca)] a partir do cadastro de itens."""
+    mapa: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    try:
+        for r in conn.execute(
+                "SELECT old_code, item_code, brand_name FROM item_catalog "
+                "WHERE company_id = ? AND COALESCE(old_code, '') <> ''", (company_id,)):
+            mapa[r[0]].append((r[1], normalize_upper(r[2])))
+    except sqlite3.OperationalError:
+        pass
+    return mapa
+
+
+def resolver_codigo_pelo_antigo(mapa: dict[str, list[tuple[str, str]]], antigo: str, marca: str) -> str:
+    """Código do item pelo Antigo. Empate desfeito pela marca; se continuar
+    ambíguo, fica vazio — código errado é pior que código nenhum (o custo de
+    outro item viraria margem deste)."""
+    cands = mapa.get(antigo) or []
+    if not cands:
+        # Sem zero à esquerda só vale com a marca batendo: "085720" e "85720"
+        # podem ser itens diferentes.
+        sem_zero = mapa.get(antigo.lstrip("0")) or []
+        return next((c for c, m in sem_zero if marca and m == marca), "") \
+            if len([1 for c, m in sem_zero if m == marca]) == 1 else ""
+    if len(cands) == 1:
+        return cands[0][0]
+    if len(cands) > 1 and marca:
+        mesmos = [c for c, m in cands if m == marca]
+        if len(mesmos) == 1:
+            return mesmos[0]
+    return ""
+
+
+def preencher_codigo_pelo_antigo(conn: sqlite3.Connection, company_id: int) -> int:
+    """Linhas de faturamento sem código e com Antigo ganham o código."""
+    pendentes = conn.execute(
+        "SELECT id, old_code, brand_name FROM fact_sales_detail WHERE company_id = ? "
+        "AND COALESCE(item_code, '') = '' AND COALESCE(old_code, '') <> ''",
+        (company_id,)).fetchall()
+    if not pendentes:
+        return 0
+    mapa = mapa_antigo_para_codigo(conn, company_id)
+    n = 0
+    for r in pendentes:
+        codigo = resolver_codigo_pelo_antigo(mapa, r[1], normalize_upper(r[2]))
+        if codigo:
+            conn.execute("UPDATE fact_sales_detail SET item_code = ? WHERE id = ?", (codigo, r[0]))
+            n += 1
+    return n
+
+
 def consolidar_linhas_por_cliente(rows: list[dict[str, Any]], competence: str) -> list[dict[str, Any]]:
     """Consolidado por cliente: UMA linha por cliente, somando o que vier.
 
@@ -5468,6 +5531,8 @@ def import_package(
     sales_rows_by_competence: Counter = Counter()
     sales_rows_without_date = 0
     sales_returns_skipped = 0
+    sales_code_from_old = 0
+    sales_code_missing = 0
     warranty_competences_seen: set[str] = set()
     warranty_total_value = 0.0
     catalog_new_total = 0
@@ -5552,6 +5617,7 @@ def import_package(
             # Memória local do import: mesma pergunta repetida milhares de vezes
             _cache_vendedor: dict[tuple[str, str], Any] = {}
             _cache_cidade: dict[tuple[str, str], Any] = {}
+            _mapa_antigo = None
             for row in rows:
                 seller_name = normalize_whitespace(row.get("Vendedor"))
                 client_name = normalize_whitespace(row.get("Cliente") or row.get("CLIENTE") or row.get("Razao Social/Nome")) or "CLIENTE NÃO INFORMADO"
@@ -5562,6 +5628,18 @@ def import_package(
                 # como retaguarda para arquivo antigo com uma coluna só.
                 item_code = normalize_whitespace(
                     unwrap_excel_text(row.get("__col_E") or row.get("") or ""))
+                # Alfa novo (dez/2026): sem coluna E. O código vem do "Antigo"
+                # pelo cadastro de itens (99,9% casam, com a marca confirmando).
+                old_code = normalize_whitespace(unwrap_excel_text(row.get("Antigo") or ""))
+                if not item_code and old_code:
+                    if _mapa_antigo is None:
+                        _mapa_antigo = mapa_antigo_para_codigo(conn, company_id)
+                    item_code = resolver_codigo_pelo_antigo(
+                        _mapa_antigo, old_code, normalize_upper(row.get("Marca")))
+                    if item_code:
+                        sales_code_from_old += 1
+                    else:
+                        sales_code_missing += 1
                 gtin_value = normalize_whitespace(row.get("GTIN") or row.get("Gtin"))
                 manufacturer_sku = normalize_whitespace(row.get("Fabricante"))
                 brand_name = normalize_upper(row.get("Marca"))
@@ -5611,8 +5689,9 @@ def import_package(
                         INSERT INTO fact_sales_detail (
                             company_id, competence, import_id, row_hash, seller_name, client_name, city_name,
                             gtin_value, item_code, manufacturer_sku, brand_name, sku_key, issue_date, quantity, gross_value,
-                            discount_value, freight_value, return_quantity, return_value, net_value, sale_share, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            discount_value, freight_value, return_quantity, return_value, net_value, sale_share, created_at,
+                            old_code
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             company_id,
@@ -5637,6 +5716,7 @@ def import_package(
                             payload["net"],
                             payload["sale_share"],
                             now_iso(),
+                            old_code or None,
                         ),
                     )
                 except sqlite3.IntegrityError:
@@ -5955,8 +6035,11 @@ def import_package(
                     WHERE company_id = ? AND item_code = ?
                     """,
                     (*valores, now_iso(), company_id, codigo))
+                _antigo = unwrap_excel_text(row.get("ANTIGO"))
                 if cur.rowcount:
                     catalogo_atualizados += 1
+                    conn.execute("UPDATE item_catalog SET old_code = ? WHERE company_id = ? AND item_code = ?",
+                                 (_antigo or None, company_id, codigo))
                 else:
                     conn.execute(
                         """
@@ -5968,6 +6051,8 @@ def import_package(
                         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (company_id, codigo, *valores, now_iso(), now_iso()))
+                    conn.execute("UPDATE item_catalog SET old_code = ? WHERE company_id = ? AND item_code = ?",
+                                 (_antigo or None, company_id, codigo))
                     catalogo_novos += 1
             # created_at do catálogo passa a ser a data de cadastro real, não a
             # da importação (a troca da base apagava e regravava tudo hoje).
@@ -5977,6 +6062,12 @@ def import_package(
                 "AND f.item_code = item_catalog.item_code), created_at) WHERE company_id = ?", (company_id,))
             catalog_new_total += catalogo_novos
             catalog_updated_total += catalogo_atualizados
+            # Faturamento que entrou antes do cadastro (item novo, ou cadastro
+            # importado depois do faturamento) ganha o código agora.
+            _preenchidos = preencher_codigo_pelo_antigo(conn, company_id)
+            if _preenchidos:
+                print(f"[catalogo] código do item preenchido pelo Antigo em "
+                      f"{_preenchidos} linha(s) de faturamento", flush=True)
             print(f"[catalogo] {catalogo_novos} item(ns) novo(s), "
                   f"{catalogo_atualizados} atualizado(s)", flush=True)
         elif kind == "devolucao_garantia":
@@ -6175,6 +6266,13 @@ def import_package(
     if catalog_guard_msg:
         result["warning"] = ((result.get("warning") + " · ") if result.get("warning")
                              else "") + catalog_guard_msg
+    if sales_code_from_old or sales_code_missing:
+        result["itemCodeFromOld"] = sales_code_from_old
+        result["itemCodeMissing"] = sales_code_missing
+        if sales_code_missing:
+            print(f"[import] {sales_code_missing} linha(s) sem código do item: o Antigo não "
+                  f"está no cadastro de itens. Reimporte o cadastro de itens — o código "
+                  f"é preenchido nessa hora.", flush=True)
     if clients_guard_msg:
         result["warning"] = ((result.get("warning") + " · ") if result.get("warning")
                              else "") + clients_guard_msg
@@ -17667,7 +17765,7 @@ def catalog_unsold_items(
 # código apareceu num catálogo importado (ou a data de cadastro do Alfa, se o
 # relatório trouxer a coluna). "baseline" marca o que já existia na primeira
 # importação registrada: para esses não há como saber a data real.
-ITEM_DATA_CADASTRO_COLUNAS = ("DATA CADASTRO", "DT CADASTRO", "DATA DE CADASTRO", "DT. CADASTRO",
+ITEM_DATA_CADASTRO_COLUNAS = ("DATA DO CADASTRO", "DATA CADASTRO", "DT CADASTRO", "DATA DE CADASTRO", "DT. CADASTRO",
                               "DATA INCLUSAO", "DT INCLUSAO", "DATA DE INCLUSAO", "CADASTRO")
 
 
