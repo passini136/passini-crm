@@ -22,7 +22,8 @@ spec = importlib.util.spec_from_file_location("passini_backend", ROOT / "backend
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 
-MESES = [f"2026-{m:02d}" for m in range(1, 11)]
+ATE = int(sys.argv[1]) if len(sys.argv) > 1 else 11  # último mês (11 = novembro)
+MESES = [f"2026-{m:02d}" for m in range(1, ATE + 1)]
 CID = 1
 
 
