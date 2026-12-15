@@ -2388,3 +2388,29 @@ tbody tr:hover {
 .dir-compact th, .dir-compact td { padding: 6px 5px; }
 .dir-compact td:first-child { white-space: nowrap; }
 .dir-nowrap td { white-space: nowrap; }
+
+/* ── Pesquisa 2027 · leitura das respostas (gerência e diretoria) ───────── */
+.pesq-abas { display:flex; gap:6px; margin:12px 0 4px; flex-wrap:wrap; }
+.pesq-aba { border:1px solid #d8dde5; background:#fff; color:#374151;
+  border-radius:999px; padding:7px 16px; font-size:14px; font-weight:600;
+  cursor:pointer; }
+.pesq-aba:hover { background:#f3f5f9; }
+.pesq-aba.atual { background:#1f3a5f; border-color:#1f3a5f; color:#fff; }
+.pesq-barra { height:4px; background:#eef1f6; border-radius:3px; margin-top:5px;
+  max-width:320px; overflow:hidden; }
+.pesq-barra > span { display:block; height:100%; background:#1f3a5f; border-radius:3px; }
+.pesq-pessoa { border:1px solid #e3e7ee; border-radius:10px; margin-bottom:8px;
+  background:#fff; overflow:hidden; }
+.pesq-pessoa.aberta { border-color:#c3ccda; box-shadow:0 1px 4px rgba(16,24,40,.07); }
+.pesq-pessoa-cab { display:flex; justify-content:space-between; align-items:center;
+  gap:12px; padding:11px 14px; cursor:pointer; flex-wrap:wrap; }
+.pesq-pessoa-cab:hover { background:#f7f9fc; }
+.pesq-pessoa-corpo { padding:4px 14px 14px; border-top:1px solid #eef1f6; }
+.pesq-resp-bloco { margin-top:12px; }
+.pesq-resp-titulo { font-size:13px; font-weight:700; color:#1f3a5f;
+  text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px; }
+.pesq-resp-lista { margin:0; padding-left:22px; font-size:15px; line-height:1.55; }
+.pesq-resp-lista li { margin:1px 0; }
+.pesq-resp-texto { font-size:15px; line-height:1.6; background:#f7f9fc;
+  border-left:3px solid #c3ccda; border-radius:0 6px 6px 0; padding:9px 12px;
+  white-space:pre-wrap; }

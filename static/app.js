@@ -8282,6 +8282,7 @@ async function loadPesqAdesao() {
 
 function pesqVerAcompanhamento(ligado) {
   state.pesquisa.ui.acompanhamento = ligado;
+  if (ligado) state.pesquisa.ui.respostasAbertas = false;
   if (ligado && !state.pesquisa.adesao) loadPesqAdesao();
   else requestRender();
 }
@@ -8332,6 +8333,222 @@ function pesqAdesaoView() {
     <div class="pesq-dica" style="margin-top:10px">Conta vendedores e gerentes ativos no cadastro.
       Abaixo de 80% numa unidade, a leitura daquela unidade não se sustenta.</div>
     <div style="margin-top:12px"><button class="pesq-btn" onclick="loadPesqAdesao()">Atualizar</button></div>`;
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * Pesquisa 2027 — leitura das respostas (gerência e diretoria)
+ *
+ * Duas vistas sobre o mesmo retorno:
+ *   • Consolidado — ranking das opções marcadas, com o mesmo peso do relatório
+ *     em Excel: (máximo de escolhas + 1) − posição. Conta só quem ENVIOU.
+ *   • Por pessoa — a resposta nominal, na ordem em que a pessoa priorizou.
+ *
+ * O vendedor não chega aqui. Ler a resposta do colega muda o que o colega
+ * responde na próxima rodada, e aí a pesquisa deixa de medir o que mede.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+async function loadPesqRespostas() {
+  state.pesquisa.respostas = { carregando: true };
+  requestRender();
+  try {
+    state.pesquisa.respostas = await api("/api/crm/pesquisa/respostas", { timeoutMs: 45000 });
+  } catch (e) {
+    state.pesquisa.respostas = { erro: e.message };
+  }
+  requestRender();
+}
+
+function pesqVerRespostas(ligado) {
+  state.pesquisa.ui.respostasAbertas = ligado;
+  if (ligado) {
+    state.pesquisa.ui.acompanhamento = false;
+    if (!state.pesquisa.ui.respAba) state.pesquisa.ui.respAba = "consolidado";
+    if (!state.pesquisa.respostas) { loadPesqRespostas(); return; }
+  }
+  requestRender();
+}
+
+function pesqRespAba(aba) {
+  state.pesquisa.ui.respAba = aba;
+  requestRender();
+}
+
+function pesqRespUnidade(valor) {
+  state.pesquisa.ui.respUnidade = valor;
+  requestRender();
+}
+
+function pesqRespAbrir(chave) {
+  const ui = state.pesquisa.ui;
+  ui.respAbertas = ui.respAbertas || {};
+  ui.respAbertas[chave] = !ui.respAbertas[chave];
+  requestRender();
+}
+
+function pesqRespTodas(abrir) {
+  const r = state.pesquisa.respostas || {};
+  const ui = state.pesquisa.ui;
+  ui.respAbertas = {};
+  if (abrir) (r.pessoas || []).forEach((p, i) => { ui.respAbertas[i] = true; });
+  requestRender();
+}
+
+/** Unidades presentes nas respostas, fora do agregado TOTAL. */
+function pesqRespUnidades(r) {
+  const vistas = new Set((r.pessoas || []).map((p) => p.unidade));
+  return Array.from(vistas).sort((a, b) => a.localeCompare(b));
+}
+
+function pesqRespUnidadeAtiva(r) {
+  const unidades = pesqRespUnidades(r);
+  const escolhida = state.pesquisa.ui.respUnidade;
+  if (escolhida && (escolhida === "TOTAL" || unidades.includes(escolhida))) return escolhida;
+  return unidades.length > 1 ? "TOTAL" : (unidades[0] || "TOTAL");
+}
+
+function pesqMoeda(v) {
+  if (v === null || v === undefined || v === "") return "";
+  return "R$ " + Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+}
+
+/** Tabela de ranking de uma pergunta. Frotas levam receita e cobertura junto. */
+function pesqRespTabela(itens, comFrota) {
+  if (!itens || !itens.length) return `<div class="pesq-vazio">Ninguém marcou nada aqui.</div>`;
+  const maior = itens[0].peso || 1;
+  return `
+    <div class="table-wrap"><table>
+      <thead><tr>
+        <th style="width:34px">#</th><th>Opção</th>
+        <th style="text-align:right">Peso</th>
+        <th style="text-align:right">Citações</th>
+        <th style="text-align:right">Em 1º</th>
+        ${comFrota ? `<th style="text-align:right">Receita 12m</th>
+          <th style="text-align:right">Cobertura</th>` : ""}
+      </tr></thead>
+      <tbody>
+        ${itens.map((it, i) => `
+          <tr>
+            <td class="text-small">${i + 1}</td>
+            <td><strong>${escapeHtml(it.label)}</strong>
+              ${it.grupo ? `<span class="text-small" style="color:#6b7280"> · ${escapeHtml(it.grupo)}</span>` : ""}
+              ${it.herdada ? `<span class="text-small" style="color:#6b7280"> · lista herdada</span>` : ""}
+              <div class="pesq-barra"><span style="width:${Math.round((it.peso / maior) * 100)}%"></span></div></td>
+            <td style="text-align:right;font-weight:700">${it.peso}</td>
+            <td style="text-align:right">${it.citacoes}</td>
+            <td style="text-align:right">${it.primeiros || ""}</td>
+            ${comFrota ? `<td style="text-align:right" class="text-small">${pesqMoeda(it.receita)}</td>
+              <td style="text-align:right;font-weight:600;color:${
+                it.cobertura == null ? "#6b7280"
+                  : it.cobertura >= 45 ? "#1e8a4c" : it.cobertura >= 33 ? "#b06000" : "#c0392b"}">
+                ${it.cobertura == null ? "" : Number(it.cobertura).toFixed(1) + "%"}</td>` : ""}
+          </tr>`).join("")}
+      </tbody></table></div>`;
+}
+
+function pesqRespConsolidado(r) {
+  const unidades = pesqRespUnidades(r);
+  const alvo = pesqRespUnidadeAtiva(r);
+  const cons = r.consolidado || {};
+  const perguntas = (r.perguntas || []).filter((p) => (cons.opcoes || {})[p.codigo]);
+  const frotas = (cons.frotas || {})[alvo] || [];
+  return `
+    ${unidades.length > 1 ? `<div class="pesq-dica" style="margin-bottom:10px">
+      Unidade: <select onchange="pesqRespUnidade(this.value)">
+        <option value="TOTAL" ${alvo === "TOTAL" ? "selected" : ""}>Todas somadas</option>
+        ${unidades.map((u) => `<option value="${escapeHtml(u)}" ${u === alvo ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+      </select></div>` : ""}
+    <div class="pesq-dica" style="margin-bottom:12px">
+      <strong>Peso</strong> = (máximo de escolhas + 1) − posição, somado entre as pessoas.
+      O que está em 1º lugar pesa mais do que o que foi apenas marcado.
+      Conta só quem enviou: <strong>${r.baseConsolidado || 0}</strong>
+      ${(r.baseConsolidado || 0) === 1 ? "resposta" : "respostas"}.</div>
+    <h3 style="margin:14px 0 6px">Frotas que não podem faltar peça</h3>
+    ${pesqRespTabela(frotas, true)}
+    ${perguntas.map((p) => `
+      <h3 style="margin:18px 0 6px">${escapeHtml(p.titulo)}</h3>
+      ${pesqRespTabela(((cons.opcoes || {})[p.codigo] || {})[alvo] || [], false)}`).join("")}`;
+}
+
+function pesqRespPessoas(r) {
+  const unidades = pesqRespUnidades(r);
+  const filtro = state.pesquisa.ui.respUnidade;
+  const lista = (r.pessoas || []).filter((p) => !filtro || filtro === "TOTAL" || p.unidade === filtro);
+  const abertas = state.pesquisa.ui.respAbertas || {};
+  const titulos = {};
+  (r.perguntas || []).forEach((p) => { titulos[p.codigo] = p.titulo; });
+  return `
+    <div class="pesq-dica" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${unidades.length > 1 ? `Unidade: <select onchange="pesqRespUnidade(this.value)">
+        <option value="TOTAL" ${!filtro || filtro === "TOTAL" ? "selected" : ""}>Todas</option>
+        ${unidades.map((u) => `<option value="${escapeHtml(u)}" ${u === filtro ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+      </select>` : ""}
+      <button class="pesq-btn" style="padding:5px 11px;font-size:13px" onclick="pesqRespTodas(true)">Abrir todas</button>
+      <button class="pesq-btn" style="padding:5px 11px;font-size:13px" onclick="pesqRespTodas(false)">Fechar todas</button>
+    </div>
+    ${!lista.length ? `<div class="pesq-vazio">Ninguém respondeu nesta seleção.</div>` : ""}
+    ${lista.map((p) => {
+      const idx = (r.pessoas || []).indexOf(p);
+      const aberta = !!abertas[idx];
+      const codigos = Object.keys(p.opcoes || {}).sort();
+      const textos = Object.keys(p.textos || {}).sort();
+      return `
+      <div class="pesq-pessoa ${aberta ? "aberta" : ""}">
+        <div class="pesq-pessoa-cab" onclick="pesqRespAbrir(${idx})">
+          <div>
+            <strong>${escapeHtml(p.nome)}</strong>
+            <span class="text-small" style="color:#6b7280"> · ${escapeHtml(p.unidade)}${
+              p.papel ? " · " + escapeHtml(p.papel) : ""}</span>
+          </div>
+          <div class="text-small">
+            ${p.enviado
+              ? `<span style="color:#1e8a4c;font-weight:600">enviada</span>`
+              : `<span style="color:#b06000;font-weight:600">pela metade</span>`}
+            ${p.quando ? ` · ${escapeHtml(p.quando)}` : ""}
+            <span style="margin-left:8px">${aberta ? "▲" : "▼"}</span>
+          </div>
+        </div>
+        ${!aberta ? "" : `
+        <div class="pesq-pessoa-corpo">
+          ${(p.frotas || []).length ? `
+            <div class="pesq-resp-bloco"><div class="pesq-resp-titulo">Frotas, na ordem que priorizou</div>
+              <ol class="pesq-resp-lista">${p.frotas.map((f) => `<li>${escapeHtml(f.nome)}${
+                f.foraDaLista ? ` <span class="text-small" style="color:#b06000">(fora da lista)</span>` : ""}</li>`).join("")}</ol></div>` : ""}
+          ${codigos.map((c) => `
+            <div class="pesq-resp-bloco"><div class="pesq-resp-titulo">${escapeHtml(titulos[c] || c)}</div>
+              <ol class="pesq-resp-lista">${(p.opcoes[c] || []).map((o) => `<li>${escapeHtml(o.label)}</li>`).join("")}</ol></div>`).join("")}
+          ${textos.map((c) => `
+            <div class="pesq-resp-bloco"><div class="pesq-resp-titulo">${escapeHtml(titulos[c] || c)} · escrito</div>
+              <div class="pesq-resp-texto">${escapeHtml(p.textos[c]).replace(/\n/g, "<br>")}</div></div>`).join("")}
+          ${!codigos.length && !textos.length && !(p.frotas || []).length
+            ? `<div class="pesq-vazio">Abriu a pesquisa e não marcou nada ainda.</div>` : ""}
+        </div>`}
+      </div>`;
+    }).join("")}`;
+}
+
+function pesqRespostasView() {
+  const r = state.pesquisa.respostas;
+  if (!r || r.carregando) return `<div class="pesq-vazio">Carregando as respostas…</div>`;
+  if (r.erro) return `<div class="pesq-erro">${escapeHtml(r.erro)}</div>`;
+  if (!r.disponivel) return `<div class="pesq-aviso">Pesquisa não encontrada.</div>`;
+  if (!(r.pessoas || []).length) {
+    return `<div class="pesq-vazio">Ainda não há resposta nenhuma nesta visão.</div>`;
+  }
+  const aba = state.pesquisa.ui.respAba || "consolidado";
+  const enviaram = (r.pessoas || []).filter((p) => p.enviado).length;
+  return `
+    <div class="pesq-cab" style="margin-top:4px">
+      <h3>Respostas · ${escapeHtml(r.escopo === "empresa" ? "todas as unidades" : (r.escopo || ""))}</h3>
+      <span class="pesq-pill">${enviaram} de ${(r.pessoas || []).length} enviaram</span>
+    </div>
+    <div class="pesq-abas">
+      <button class="pesq-aba ${aba === "consolidado" ? "atual" : ""}"
+        onclick="pesqRespAba('consolidado')">Consolidado</button>
+      <button class="pesq-aba ${aba === "pessoas" ? "atual" : ""}"
+        onclick="pesqRespAba('pessoas')">Por pessoa</button>
+    </div>
+    ${aba === "consolidado" ? pesqRespConsolidado(r) : pesqRespPessoas(r)}
+    <div style="margin-top:14px"><button class="pesq-btn" onclick="loadPesqRespostas()">Atualizar</button></div>`;
 }
 
 function pesqNomeFrota(nome) {
@@ -8728,14 +8945,16 @@ function pesquisaView() {
     return `<div class="panel pesq"><div class="pesq-topo-linha"><h2>Pesquisa de Prioridades 2027</h2></div>
       <div class="pesq-aviso">${escapeHtml(p.motivo || "")}</div></div>`;
   }
-  if (p.rascunho?.finalizado && !p.ui.acompanhamento) {
+  if (p.rascunho?.finalizado && !p.ui.acompanhamento && !p.ui.respostasAbertas) {
     return `<div class="panel pesq" style="text-align:center;padding:44px 24px">
       <div style="font-size:46px">✅</div>
       <div class="pesq-pergunta" style="margin:10px 0 6px">Pesquisa enviada</div>
       <div class="pesq-dica" style="max-width:420px;margin:0 auto">Obrigado. As respostas entram no
         plano de compras, nas promoções da ${escapeHtml(p.unidade || "sua unidade")} e no seu PDI de janeiro.</div>
-      ${p.podeAcompanhar ? `<div style="margin-top:20px">
-        <button class="pesq-btn" onclick="pesqVerAcompanhamento(true)">Ver quem respondeu</button></div>` : ""}
+      ${p.podeAcompanhar || p.podeVerRespostas ? `<div style="margin-top:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        ${p.podeAcompanhar ? `<button class="pesq-btn" onclick="pesqVerAcompanhamento(true)">Ver quem respondeu</button>` : ""}
+        ${p.podeVerRespostas ? `<button class="pesq-btn primario" onclick="pesqVerRespostas(true)">Ver as respostas</button>` : ""}
+        </div>` : ""}
       </div>`;
   }
   const ui = p.ui;
@@ -8761,13 +8980,18 @@ function pesquisaView() {
         </div>
         <div class="pesq-passo-txt">Passo ${ui.tela} de 6</div>
       </div>
-      ${p.podeAcompanhar ? `<div style="margin:10px 0">
-        <button class="pesq-btn" style="padding:7px 14px;font-size:14px"
+      ${p.podeAcompanhar || p.podeVerRespostas ? `<div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap">
+        ${p.podeAcompanhar ? `<button class="pesq-btn" style="padding:7px 14px;font-size:14px"
           onclick="pesqVerAcompanhamento(${ui.acompanhamento ? "false" : "true"})">
-          ${ui.acompanhamento ? "← Voltar para a pesquisa" : "Ver quem respondeu"}</button></div>` : ""}
+          ${ui.acompanhamento ? "← Voltar para a pesquisa" : "Ver quem respondeu"}</button>` : ""}
+        ${p.podeVerRespostas ? `<button class="pesq-btn" style="padding:7px 14px;font-size:14px"
+          onclick="pesqVerRespostas(${ui.respostasAbertas ? "false" : "true"})">
+          ${ui.respostasAbertas ? "← Voltar para a pesquisa" : "Ver as respostas"}</button>` : ""}
+        </div>` : ""}
       ${ui.acompanhamento ? pesqAdesaoView() : ""}
-      ${ui.acompanhamento ? "" : corpo}
-      ${ui.acompanhamento ? "" : pesqRodape()}
+      ${ui.respostasAbertas ? pesqRespostasView() : ""}
+      ${ui.acompanhamento || ui.respostasAbertas ? "" : corpo}
+      ${ui.acompanhamento || ui.respostasAbertas ? "" : pesqRodape()}
     </div>`;
 }
 

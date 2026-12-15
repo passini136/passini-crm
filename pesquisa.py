@@ -509,7 +509,11 @@ def estado(conn: sqlite3.Connection, ctx: dict[str, Any]) -> dict[str, Any]:
         "unidade": unidade,
         "podeAdministrar": bool(ctx.get("pode_administrar")),
         "podeAcompanhar": bool(ctx.get("pode_administrar"))
+                          or bool(ctx.get("eh_gestor"))
                           or "GERENTE" in str(ctx.get("papel") or "").upper(),
+        "podeVerRespostas": bool(ctx.get("pode_administrar"))
+                            or bool(ctx.get("eh_gestor"))
+                            or "GERENTE" in str(ctx.get("papel") or "").upper(),
         "unidades": unidades,
         "perguntas": perguntas,
         "opcoes": opcoes,
@@ -697,6 +701,168 @@ def adesao(conn: sqlite3.Connection, company_id: int,
         bloco["percentual"] = round(bloco["enviados"] / bloco["total"] * 100, 1) \
             if bloco["total"] else 0.0
     return {"disponivel": True, "status": pesquisa["status"], "unidades": por_unidade}
+
+
+def respostas(conn: sqlite3.Connection, company_id: int,
+              unidades_vis: list[str] | None = None) -> dict[str, Any]:
+    """Respostas pessoa a pessoa e consolidado das opcoes marcadas.
+
+    unidades_vis None libera a empresa inteira (Diretor/Administrador); uma
+    lista restringe (Gerente ve a propria unidade). O peso e o mesmo do
+    relatorio em Excel -- (max_escolhas + 1) - posicao -- para que a tela e o
+    arquivo nunca divirjam: duas contas diferentes para o mesmo numero viram
+    discussao de planilha na reuniao.
+    """
+    pesq = _pesquisa_aberta(conn, company_id)
+    if pesq is None:
+        return {"disponivel": False}
+    sid = pesq["id"]
+
+    perguntas = [dict(r) for r in conn.execute(
+        "SELECT codigo, titulo, tipo, max_escolhas, texto_label, ordem"
+        "  FROM survey_question WHERE survey_id = ? ORDER BY ordem", (sid,))]
+    maximos = {p["codigo"]: (p["max_escolhas"] or 10) for p in perguntas}
+
+    filtro = ""
+    args: list[Any] = [sid]
+    if unidades_vis is not None:
+        if not unidades_vis:
+            return {"disponivel": True, "pessoas": [], "consolidado": {},
+                    "perguntas": perguntas, "respondentes": {}}
+        filtro = " AND unidade IN (%s)" % ",".join("?" * len(unidades_vis))
+        args.extend(unidades_vis)
+
+    linhas = list(conn.execute(
+        "SELECT id, person_key, person_name, unidade, papel, finalizado_em,"
+        "       atualizado_em FROM survey_response"
+        " WHERE survey_id = ?" + filtro +
+        " ORDER BY unidade, person_name", tuple(args)))
+    ids = [r["id"] for r in linhas]
+    if not ids:
+        return {"disponivel": True, "pessoas": [], "consolidado": {},
+                "perguntas": perguntas, "respondentes": {},
+                "titulo": pesq["titulo"], "status": pesq["status"]}
+    marca = ",".join("?" * len(ids))
+
+    # Frotas marcadas, na ordem em que a pessoa priorizou.
+    frotas_por_resp: dict[int, list[dict[str, Any]]] = {}
+    for r in conn.execute(
+            "SELECT a.response_id, a.posicao, a.frota_texto, f.frota, f.linha,"
+            "       f.receita_ref, f.cobertura_ref, f.origem_lista"
+            "  FROM survey_answer_frota a"
+            "  LEFT JOIN survey_frota f ON f.id = a.survey_frota_id"
+            " WHERE a.response_id IN (%s) ORDER BY a.response_id, a.posicao" % marca,
+            tuple(ids)):
+        frotas_por_resp.setdefault(r["response_id"], []).append({
+            "posicao": r["posicao"],
+            "nome": r["frota"] or (r["frota_texto"] or "(fora da lista)"),
+            "linha": r["linha"] or "",
+            "foraDaLista": r["frota"] is None,
+            "receita": r["receita_ref"],
+            "cobertura": r["cobertura_ref"],
+            "herdada": (r["origem_lista"] or "").lower().startswith("herd"),
+        })
+
+    # Opcoes marcadas e textos livres.
+    opcoes_por_resp: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    textos_por_resp: dict[int, dict[str, str]] = {}
+    for r in conn.execute(
+            "SELECT a.response_id, a.question_code, a.posicao, a.texto_livre,"
+            "       o.label, o.grupo"
+            "  FROM survey_answer a"
+            "  LEFT JOIN survey_option o ON o.id = a.option_id"
+            " WHERE a.response_id IN (%s)"
+            " ORDER BY a.response_id, a.question_code, a.posicao" % marca,
+            tuple(ids)):
+        codigo = (r["question_code"] or "").upper()
+        if r["label"]:
+            opcoes_por_resp.setdefault(r["response_id"], {}) \
+                .setdefault(codigo, []).append(
+                    {"label": r["label"], "grupo": r["grupo"] or "",
+                     "posicao": r["posicao"]})
+        if r["texto_livre"]:
+            textos_por_resp.setdefault(r["response_id"], {})[codigo] = r["texto_livre"]
+
+    pessoas = []
+    respondentes: dict[str, dict[str, int]] = {}
+    for r in linhas:
+        unidade = (r["unidade"] or "SEM UNIDADE").upper()
+        bloco = respondentes.setdefault(unidade, {"enviaram": 0, "pelaMetade": 0})
+        if r["finalizado_em"]:
+            bloco["enviaram"] += 1
+        else:
+            bloco["pelaMetade"] += 1
+        pessoas.append({
+            "nome": r["person_name"] or r["person_key"],
+            "unidade": unidade,
+            "papel": r["papel"] or "",
+            "enviado": bool(r["finalizado_em"]),
+            "quando": (r["finalizado_em"] or r["atualizado_em"] or "")[:16].replace("T", " "),
+            "frotas": frotas_por_resp.get(r["id"], []),
+            "opcoes": opcoes_por_resp.get(r["id"], {}),
+            "textos": textos_por_resp.get(r["id"], {}),
+        })
+
+    # ---- consolidado ----
+    # Conta so quem ENVIOU. Resposta pela metade ainda muda de ordem, e entrar
+    # no ranking com ela distorce o topo justamente onde a ordem pesa mais.
+    def _novo() -> dict[str, Any]:
+        return {"peso": 0, "citacoes": 0, "primeiros": 0}
+
+    enviados = [p for p in pessoas if p["enviado"]]
+    cons_frotas: dict[str, dict[str, dict[str, Any]]] = {}
+    peso_p1 = maximos.get("P1", 10) + 1
+    for p in enviados:
+        for un in (p["unidade"], "TOTAL"):
+            alvo = cons_frotas.setdefault(un, {})
+            for f in p["frotas"]:
+                d = alvo.setdefault(f["nome"], _novo())
+                d["peso"] += max(0, peso_p1 - (f["posicao"] or peso_p1))
+                d["citacoes"] += 1
+                d["primeiros"] += 1 if f["posicao"] == 1 else 0
+                d["linha"] = f["linha"]
+                d["receita"] = f["receita"]
+                d["cobertura"] = f["cobertura"]
+                d["herdada"] = f["herdada"]
+
+    cons_opcoes: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
+    for p in enviados:
+        for codigo, itens in p["opcoes"].items():
+            peso_max = maximos.get(codigo, 10) + 1
+            for un in (p["unidade"], "TOTAL"):
+                alvo = cons_opcoes.setdefault(codigo, {}).setdefault(un, {})
+                for item in itens:
+                    d = alvo.setdefault(item["label"], _novo())
+                    d["peso"] += max(0, peso_max - (item["posicao"] or peso_max))
+                    d["citacoes"] += 1
+                    d["primeiros"] += 1 if item["posicao"] == 1 else 0
+                    d["grupo"] = item["grupo"]
+
+    def _ordenar(mapa: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        saida = []
+        for rotulo, d in mapa.items():
+            linha = dict(d)
+            linha["label"] = rotulo
+            saida.append(linha)
+        saida.sort(key=lambda x: (-x["peso"], -x["citacoes"], x["label"]))
+        return saida
+
+    consolidado = {
+        "frotas": {un: _ordenar(m) for un, m in cons_frotas.items()},
+        "opcoes": {cod: {un: _ordenar(m) for un, m in por_un.items()}
+                   for cod, por_un in cons_opcoes.items()},
+    }
+    return {
+        "disponivel": True,
+        "titulo": pesq["titulo"],
+        "status": pesq["status"],
+        "fechaEm": pesq["fecha_em"],
+        "perguntas": perguntas,
+        "pessoas": pessoas,
+        "respondentes": respondentes,
+        "baseConsolidado": len(enviados),
+        "consolidado": consolidado,
+    }
 
 
 # ------------------------------------------------------------------ rota ---

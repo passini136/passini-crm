@@ -27,4 +27,5 @@ debug_*.log
 Contexto projeto/
 
 # backups locais das edicoes da Pesquisa 2027 (rede de seguranca, nao versionar)
-*.bak_pesquisa
+*.bak_*
+*.bak

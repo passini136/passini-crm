@@ -30062,6 +30062,12 @@ def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
     """
     perfil = get_access_profile_for_user(conn, user)
     try:
+        perfil_nome = user["role"] or ""
+    except (KeyError, IndexError, TypeError):
+        perfil_nome = ""
+    if not perfil_nome and perfil:
+        perfil_nome = perfil.get("name") or ""
+    try:
         unidade = normalize_unit(unidade_de_exibicao(conn, user["company_id"], user)) or ""
     except Exception:  # noqa: BLE001
         unidade = ""
@@ -30090,6 +30096,13 @@ def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
         "people_record_id": registro["id"] if registro is not None else None,
         "papel": registro["role_classification"] if registro is not None else "",
         "pode_administrar": bool(perfil.get("canManageUsers")) if perfil else False,
+        # Gerente pelo cadastro de pessoa OU pelo perfil da conta de acesso. O
+        # Roni (Zona Norte) e o Adailton (Xangri-Lá) gerenciam unidade e não
+        # existem em people_records: sem a segunda fonte, a guarda das visões
+        # de gestão barrava justamente os dois.
+        "eh_gestor": ("GERENTE" in normalize_upper(
+            (registro["role_classification"] if registro is not None else "") or "")
+            or "GERENTE" in normalize_upper(perfil_nome)),
     }
 
 
@@ -30162,14 +30175,33 @@ def rota_pesquisa(conn: sqlite3.Connection, user: Any, metodo: str, path: str,
         # Gerente vê a própria unidade; quem gerencia usuários vê todas. Vendedor
         # não vê — a lista tem nome de quem não respondeu e isso é conversa de
         # gestor, não placar de corredor.
-        eh_gerente = "GERENTE" in normalize_upper(ctx.get("papel") or "")
-        if not ctx["pode_administrar"] and not eh_gerente:
+        if not ctx["pode_administrar"] and not ctx["eh_gestor"]:
             return 403, {"error": "Essa visão é da gerência."}
         pessoas = pesquisa_pessoas_esperadas(conn, user["company_id"])
         if not ctx["pode_administrar"]:
             pessoas = [p for p in pessoas if p["unidade"] == ctx["unidade"]]
         corpo = pesquisa.adesao(conn, user["company_id"], pessoas)
         corpo["escopo"] = "empresa" if ctx["pode_administrar"] else ctx["unidade"]
+        return 200, corpo
+    if metodo == "GET" and path == "/api/crm/pesquisa/respostas":
+        # Resposta nominal de cada pessoa. Diretor e Administrador veem a
+        # empresa; Gerente vê a própria unidade e nada além dela. Vendedor não
+        # entra: ler a resposta do colega muda o que o colega responde na
+        # próxima rodada, e a pesquisa perde o valor que tem.
+        if not ctx["pode_administrar"] and not ctx["eh_gestor"]:
+            return 403, {"error": "Essa visão é da gerência."}
+        if ctx["pode_administrar"]:
+            unidades_vis = None
+            escopo = "empresa"
+        else:
+            unidade = pesquisa.conteudo.chave_unidade(ctx["unidade"]) or ctx["unidade"]
+            if not unidade:
+                return 403, {"error": "Não consegui identificar a sua unidade. "
+                                      "Fale com a Diretoria Comercial."}
+            unidades_vis = [unidade]
+            escopo = unidade
+        corpo = pesquisa.respostas(conn, user["company_id"], unidades_vis)
+        corpo["escopo"] = escopo
         return 200, corpo
     return pesquisa.rota(conn, ctx, metodo, path, dados)
 
