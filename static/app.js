@@ -26244,12 +26244,11 @@ function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
     ${grupos.map(([t, abas]) => sidebarTabGroup(t, abas)).join("")}
     ${recolhido ? sidebarTabGroup("", pins.map((id) => porId[id])) : `
       <div class="nav-section">
-        <div class="nav-section-label l27-atalhos-cab">
-          <span>Meus atalhos</span>
-          ${state.user?.viewAs ? "" : `<button class="l27-mini" onclick="l27AbrirAtalhos()">${pins.length ? "editar" : "+ adicionar"}</button>`}
-        </div>
-        ${pins.length ? sidebarTabGroup("", pins.map((id) => porId[id]))
-          : `<div class="l27-vazio">Fixe aqui as telas que você mais usa.</div>`}
+        <div class="nav-section-label">Meus atalhos</div>
+        ${pins.length ? sidebarTabGroup("", pins.map((id) => porId[id])) : ""}
+        ${state.user?.viewAs
+          ? `<div class="l27-vazio">Na visão de outra pessoa os atalhos não podem ser editados — só a própria pessoa escolhe os dela.</div>`
+          : `<button class="l27-add-atalho" onclick="l27AbrirAtalhos()">${pins.length ? "✎ Editar meus atalhos" : "☆ Adicionar atalhos ao meu menu"}</button>`}
       </div>`}
     ${l27MaisHtml(mais)}
     ${userCanManageUsers() ? sidebarTabGroup("Operações", opsTabs) : ""}`;

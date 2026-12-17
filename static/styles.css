@@ -2480,3 +2480,5 @@ tbody tr:hover {
 .l27-atalho-op input { width: 18px; height: 18px; }
 .l27-atalhos-rodape { position: sticky; bottom: 0; background: #fff; margin-top: 16px; padding: 12px 0 20px; border-top: 1px solid var(--line); justify-content: space-between; }
 .l27-atalhos-aviso { color: var(--bad); font-size: 13px; font-weight: 600; min-height: 4px; margin-top: 6px; }
+.l27-add-atalho { width: 100%; margin: 4px 0 8px; padding: 9px 10px; border: 1px dashed var(--accent); border-radius: 10px; background: #f2f8fb; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-align: left; }
+.l27-add-atalho:hover { background: var(--accent-soft); }
