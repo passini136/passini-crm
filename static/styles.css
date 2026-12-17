@@ -2453,3 +2453,7 @@ tbody tr:hover {
 .l27-result { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
 .l27-hist { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
 .l27-reforco-tela td input { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+.l27-previa { margin: 4px 0 12px; background: #fff8ea; border: 1px solid #f0c36d; }
+.l27-previa.on { background: #0f3044; border-color: #0f3044; }
+.l27-previa.on .l27-previa-tit { color: #f4c25f; }
+.l27-previa.on .btn { color: #fff; border-color: #2a4c60; background: transparent; }

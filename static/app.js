@@ -23543,6 +23543,7 @@ function dashboardView() {
             <button class="sidebar-toggle" onclick="toggleSidebar()" title="${state.ui.sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}">
               ${state.ui.sidebarCollapsed ? '▶' : '◀'}
             </button>
+            ${l27PreviaHtml()}
             ${layout2027Ativo() ? sidebar2027Html(allowed,
                 [...meuDiaTabs, ...crescerTabs, ...apoioTabs, ...equipeTabs, ...resultTabs, ...analiseTabs,
                  ...(allowed.includes("crm-reforco") ? [{ id: "crm-reforco", title: "Reforço do dia", desc: "Produto e campanha", icon: "📣" }] : [])],
@@ -23554,7 +23555,6 @@ function dashboardView() {
             ${sidebarTabGroup("Resultados", resultTabs)}
             ${sidebarSubGroup("Análises", analiseTabs, "analysisOpen")}
             ${sidebarTabGroup("Operações", opsTabs)}`}
-            ${l27PreviaHtml()}
           </div>
           <div class="sidebar-footer">
             ${!state.ui.sidebarCollapsed ? sidebarScore : ""}
@@ -26022,7 +26022,7 @@ function l27PreviaHtml() {
   if (!userCanManageUsers() || state.ui.sidebarCollapsed) return "";
   const p = l27Previa();
   return `
-    <div class="l27-previa">
+    <div class="l27-previa ${p ? "on" : ""}">
       <div class="l27-previa-tit">LAYOUT 2027</div>
       <select aria-label="Prévia do layout 2027" onchange="l27SetPrevia(this.value)">
         <option value="" ${!p ? "selected" : ""}>Menu atual</option>
