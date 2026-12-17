@@ -664,6 +664,7 @@ function confirmacaoFechamentoModal() {
 
 function defaultTabForUser(user) {
   const allowed = allowedTabsForUser(user);
+  if (layout2027Ativo() && allowed.includes("crm-agenda")) return "crm-agenda";
   // Primeira aba disponível seguindo a preferência natural de cada perfil
   const preference = user?.dataScope === "proprio"
     ? ["crm-agenda", "meu-placar", "crm-clientes", "executivo"]
@@ -678,7 +679,9 @@ function allowedTabsForUser(user) {
   if (!user) return ["executivo"];
   // Diretoria não passa pelo perfil de acesso: é do PAPEL. Assim nenhum perfil
   // editado na tela consegue liberá-la para gerente ou vendedor por engano.
-  const base = allowedTabsForUserPerfil(user);
+  let base = allowedTabsForUserPerfil(user);
+  // Layout 2027: o cadastro do Reforço do dia é do gerente (e da diretoria na prévia)
+  if (layout2027Ativo() && !roleIsSeller() && !base.includes("crm-reforco")) base = [...base, "crm-reforco"];
   return ["Diretor", "Administrador", "Admin"].includes(user.role) ? ["diretoria", ...base] : base;
 }
 
@@ -6346,6 +6349,10 @@ async function refreshCurrentTab() {
   if (tab === "crm-cotacoes") {
     promises.push(cotLoad());
   }
+  if (tab === "crm-reforco" || (tab === "crm-agenda" && layout2027Ativo())) {
+    if (state.reforco) state.reforco.data = null;
+    promises.push(reforcoLoad(state.reforco?.unit));
+  }
   if (tab === "importacoes") {
     promises.push(loadAutoImportStatus(), loadAdmin());
   }
@@ -9220,6 +9227,7 @@ function crmAgendaView() {
     return `
       <div class="stack">
         ${faixaGestaoOlhou()}
+        ${l27FarolVendedorHtml()}
         ${mecPainelVendedorHtml()}
         <div class="panel" style="background:linear-gradient(135deg,#0f3044,#1a5276);color:#fff;border:none;padding:20px 24px">
           <div class="eyebrow" style="color:#f4c25f;font-weight:800;margin-bottom:8px">🎯 MISSÃO DO DIA</div>
@@ -9334,6 +9342,7 @@ function crmAgendaView() {
 
   return `
     <div class="stack">
+      ${l27RitoGerenteHtml()}
       ${mecPainelGestorHtml()}
 
       <!-- Cabeçalho estratégico compacto -->
@@ -22978,6 +22987,8 @@ function meuPlacarViewAntigo() {
 function topbarTitle() {
   // Antes o título ficava travado por perfil em TODAS as abas. Agora o título
   // acompanha a tela aberta; o perfil só muda o texto da aba inicial.
+  const l27 = l27Titulo();
+  if (l27) return l27;
   if (roleIsSeller() && state.activeTab === "crm-agenda") {
     return { title: "Minha Agenda do Dia", description: "Execução comercial orientada à ação, com foco na sua carteira e nos seus retornos." };
   }
@@ -23016,6 +23027,7 @@ function topbarTitle() {
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
     "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
+    "crm-reforco":    { title: "Reforço do dia",          description: "Produtos e campanha que a equipe oferece hoje em todo contato." },
   };
   return map[state.activeTab] || { title: "Dashboard", description: "Visão geral." };
 }
@@ -23054,6 +23066,7 @@ function sidebarTabGroup(title, tabs) {
           </div>` : ""}
           ${tab.badge ? `<span style="background:#e74c3c;color:#fff;border-radius:10px;padding:1px 7px;
             font-size:11px;font-weight:800;margin-left:auto">${tab.badge}</span>` : ""}
+          ${tab.tag && !tab.badge && !collapsed ? `<span class="l27-navtag">${escapeHtml(tab.tag)}</span>` : ""}
         </button>
       `).join("")}
     </div>
@@ -23530,13 +23543,18 @@ function dashboardView() {
             <button class="sidebar-toggle" onclick="toggleSidebar()" title="${state.ui.sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}">
               ${state.ui.sidebarCollapsed ? '▶' : '◀'}
             </button>
+            ${layout2027Ativo() ? sidebar2027Html(allowed,
+                [...meuDiaTabs, ...crescerTabs, ...apoioTabs, ...equipeTabs, ...resultTabs, ...analiseTabs,
+                 ...(allowed.includes("crm-reforco") ? [{ id: "crm-reforco", title: "Reforço do dia", desc: "Produto e campanha", icon: "📣" }] : [])],
+                opsTabs) : `
             ${sidebarTabGroup("Meu Dia", meuDiaTabs)}
             ${sidebarTabGroup("Crescer", crescerTabs)}
             ${sidebarSubGroup("Material de apoio", apoioTabs, "supportOpen")}
             ${sidebarTabGroup("Equipe", equipeTabs)}
             ${sidebarTabGroup("Resultados", resultTabs)}
             ${sidebarSubGroup("Análises", analiseTabs, "analysisOpen")}
-            ${sidebarTabGroup("Operações", opsTabs)}
+            ${sidebarTabGroup("Operações", opsTabs)}`}
+            ${l27PreviaHtml()}
           </div>
           <div class="sidebar-footer">
             ${!state.ui.sidebarCollapsed ? sidebarScore : ""}
@@ -23557,6 +23575,7 @@ function dashboardView() {
           ${state.activeTab === "crm-clientes"  ? crmClientsView()     : ""}
           ${state.activeTab === "crm-tarefas"   ? crmTasksView()       : ""}
           ${state.activeTab === "crm-cotacoes"  ? cotacoesView()       : ""}
+          ${state.activeTab === "crm-reforco"   ? reforcoView()        : ""}
           ${state.activeTab === "biblioteca"    ? bibliotecaView()     : ""}
           ${state.activeTab === "novidades"     ? novidadesView()      : ""}
           ${state.activeTab === "atividade"     ? atividadeView()      : ""}
@@ -23604,6 +23623,7 @@ function dashboardView() {
       ${assistantFab()}
       ${helpEditorModal()}
       ${tourOverlay()}
+      ${l27LiberacaoModal()}
       ${clientDrawerView()}
     </div>
   `;
@@ -25405,12 +25425,12 @@ function mecPainelVendedorHtml() {
     <div id="mec-painel" class="panel mec-painel">
       ${mecBlocoHtml()}
       <div class="mec-numeros">
-        <div class="mec-num">
+        ${layout2027Ativo() ? "" : `<div class="mec-num">
           <span>Contatos ativos concluídos hoje</span>
           <b>${t.activeDone} <small>de ${t.goal}</small></b>
           <div class="mec-barra"><div style="width:${pct}%"></div></div>
           <small>${t.attempts} tentativa${t.attempts === 1 ? "" : "s"} (não atendeu / pediu retorno) — mandou o WhatsApp?</small>
-        </div>
+        </div>`}
         <div class="mec-num">
           <span>Cotações de hoje com desfecho</span>
           <b>${t.quotesDecided} <small>de ${t.quotesToday}</small></b>
@@ -25458,7 +25478,9 @@ function mecPainelGestorHtml() {
         <div class="table-wrap"><table class="mec-tabela">
           <thead><tr><th>Vendedor</th><th>Contatos ativos</th><th>Tentativas</th><th>Cotações</th><th>Com desfecho</th><th>Fechadas</th></tr></thead>
           <tbody>${y.rows.map((r) => `
-            <tr><td>${escapeHtml(r.sellerName)}</td>
+            <tr><td>${layout2027Ativo()
+                ? `<button class="l27-link" onclick="l27AbrirNumerosVendedor('${jsAttr(r.sellerName)}')">${escapeHtml(r.sellerName)}</button>`
+                : escapeHtml(r.sellerName)}</td>
               <td class="${r.activeDone >= y.goal ? "mec-ok" : "mec-baixo"}">${r.activeDone} / ${y.goal}</td>
               <td>${r.attempts}</td><td>${r.quotes}</td><td>${taxa(r)}</td><td>${r.closed}</td></tr>`).join("")}
           </tbody>
@@ -25957,5 +25979,530 @@ function dirDetalheUnidade(d, unidade) {
             ${u.meses.map((m) => celula ? fn(m) : `<td style="text-align:right;white-space:nowrap">${fn(m)}</td>`).join("")}</tr>`).join("")}
         </tbody>
       </table></div>
+    </div>`;
+}
+
+// ─── Layout 2027: MEC e Ritos no topo do menu ────────────────────────────────
+// Vale só para a unidade liberada (Acessos → Layout 2027) ou para quem gerencia
+// usuários, na prévia. Nenhuma tela de números nova: o menu aponta para as
+// telas que já existem. A única tela nova é o cadastro do Reforço do dia.
+const L27_PREVIA_KEY = "passini.layout2027.previa";
+const L27_META_POSITIVADOS = 51;
+
+function l27Previa() {
+  if (!userCanManageUsers()) return "";
+  try { return localStorage.getItem(L27_PREVIA_KEY) || ""; } catch (_) { return ""; }
+}
+
+function layout2027Ativo() {
+  return Boolean(state.user?.layout2027) || Boolean(l27Previa());
+}
+
+/** Menu do vendedor ou do gerente. Na prévia, quem escolhe é a diretoria. */
+function l27ModoVendedor() {
+  const previa = l27Previa();
+  if (previa) return previa === "vendedor";
+  return roleIsSeller();
+}
+
+function l27State() {
+  if (!state.l27) state.l27 = { releases: null, releaseOpen: false, salvando: {} };
+  return state.l27;
+}
+
+function l27SetPrevia(valor) {
+  try {
+    if (valor) localStorage.setItem(L27_PREVIA_KEY, valor); else localStorage.removeItem(L27_PREVIA_KEY);
+  } catch (_) { /* sem armazenamento: a prévia some no próximo carregamento */ }
+  state.activeTab = layout2027Ativo() ? "crm-agenda" : defaultTabForUser(state.user);
+  requestRender();
+}
+
+function l27PreviaHtml() {
+  if (!userCanManageUsers() || state.ui.sidebarCollapsed) return "";
+  const p = l27Previa();
+  return `
+    <div class="l27-previa">
+      <div class="l27-previa-tit">LAYOUT 2027</div>
+      <select aria-label="Prévia do layout 2027" onchange="l27SetPrevia(this.value)">
+        <option value="" ${!p ? "selected" : ""}>Menu atual</option>
+        <option value="vendedor" ${p === "vendedor" ? "selected" : ""}>Prévia: menu do vendedor</option>
+        <option value="gerente" ${p === "gerente" ? "selected" : ""}>Prévia: menu do gerente</option>
+      </select>
+      <button class="btn btn-ghost btn-sm" onclick="l27AbrirLiberacao()">Liberar por unidade</button>
+    </div>`;
+}
+
+async function l27AbrirLiberacao() {
+  const l = l27State();
+  l.releaseOpen = true;
+  requestRender();
+  try {
+    l.releases = await api("/api/crm/releases?feature=layout2027");
+    l.erro = "";
+  } catch (e) {
+    l.erro = e.message;
+  }
+  requestRender();
+}
+
+async function l27Liberar(unit, released) {
+  const l = l27State();
+  if (released && !confirm(`Liberar o layout 2027 para ${unit}? A equipe dessa unidade passa a ver o menu novo no próximo acesso.`)) return;
+  l.salvando[unit] = true;
+  requestRender();
+  try {
+    l.releases = await api("/api/crm/releases", { method: "POST", body: JSON.stringify({ feature: "layout2027", unit, released }) });
+    l.erro = "";
+  } catch (e) {
+    l.erro = e.message;
+  } finally {
+    delete l.salvando[unit];
+  }
+  requestRender();
+}
+
+function l27LiberacaoModal() {
+  const l = state.l27;
+  if (!l?.releaseOpen) return "";
+  const units = l.releases?.units || [];
+  return `
+    <div class="client-drawer-overlay open modal-dim" style="z-index:150" onclick="if(event.target===this){state.l27.releaseOpen=false;requestRender()}">
+      <div class="panel modal-panel" style="max-width:480px;margin:12vh auto;padding:24px">
+        <h3 style="margin:0">Layout 2027 por unidade</h3>
+        <div class="text-small" style="margin-top:6px;line-height:1.5">Unidade liberada vê MEC e Ritos no topo do menu e o Reforço do dia.
+          Recolher volta a unidade para o menu atual, sem perder nada.</div>
+        ${l.erro ? `<div class="message error" style="margin-top:10px">${escapeHtml(l.erro)}</div>` : ""}
+        ${!l.releases && !l.erro ? `<div class="text-small" style="margin-top:14px">Carregando…</div>` : ""}
+        <div class="l27-unidades">
+          ${units.map((u) => `
+            <div class="l27-unidade">
+              <span><b>${escapeHtml(u.unit)}</b> ${u.released ? `<span class="l27-tag ok">liberado</span>` : `<span class="l27-tag">menu atual</span>`}</span>
+              <button class="btn btn-sm ${u.released ? "btn-ghost" : "btn-primary"}" ${l.salvando[u.unit] ? "disabled" : ""}
+                onclick="l27Liberar('${jsAttr(u.unit)}', ${!u.released})">${u.released ? "Recolher" : "Liberar"}</button>
+            </div>`).join("")}
+        </div>
+        <div class="actions" style="margin-top:16px">
+          <button class="btn btn-secondary" onclick="state.l27.releaseOpen=false;requestRender()">Fechar</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/** Menu 2027. Nada sai do CRM: o que não é MEC nem rito vai para "Mais ferramentas". */
+function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
+  const tem = (id) => allowed.includes(id);
+  const mec = state.mec?.data?.today;
+  const resumo = state.dashboard?.summary || {};
+  const reforco = state.reforco?.data;
+  let grupos;
+  if (l27ModoVendedor()) {
+    grupos = [
+      ["MEC · Meu Dia", [
+        { id: "crm-agenda", title: "Meu Dia", desc: "Contatos e retornos de hoje", icon: "📅",
+          tag: mec ? `${mec.activeDone} de ${mec.goal}` : "" },
+        { id: "crm-cotacoes", title: "Cotações", desc: "Venda ou motivo", icon: "🧾",
+          badge: state.cotacoes?.data?.pendingCount || 0 },
+        { id: "crm-clientes", title: "Minha Carteira", desc: "Clientes e status", icon: "👥",
+          tag: state.dashboard ? `${number(resumo.distinctClients || 0)} de ${L27_META_POSITIVADOS}` : "" },
+        { id: "executivo", title: "Meus Números", desc: "Meta, venda, projeção, mix", icon: "📊" },
+      ]],
+      ["Ritos", [
+        { id: "reunioes", title: "Reunião semanal", desc: "Ata e ciência", icon: "🗓️", badge: state.meetings?.pendingCount || 0 },
+        { id: "feedback", title: "Meu Feedback", desc: "Feedback do mês", icon: "🎯", badge: state.feedback?.pendingCount || 0 },
+      ]],
+    ];
+  } else {
+    grupos = [
+      ["MEC · Ritos do gerente", [
+        { id: "crm-agenda", title: "Rito diário", desc: "Conferir e reforçar", icon: "📅" },
+        { id: "crm-reforco", title: "Reforço do dia", desc: "Produto e campanha", icon: "📣",
+          tag: reforco ? (reforco.current ? "publicado" : "pendente") : "" },
+        { id: "reunioes", title: "Reunião semanal", desc: "30 min, ata no CRM", icon: "🗓️", badge: state.meetings?.pendingCount || 0 },
+        { id: "feedback", title: "Feedback mensal", desc: "1ª semana do mês", icon: "🎯", badge: state.feedback?.pendingCount || 0 },
+      ]],
+      ["Equipe", [
+        { id: "executivo", title: "Números da equipe", desc: "Meta, venda, projeção", icon: "📊" },
+        { id: "crm-clientes", title: "Carteiras", desc: "Clientes sem compra", icon: "👥" },
+        { id: "sem-vendedor", title: "Clientes sem vendedor", desc: "PJ e recorrentes", icon: "🔍" },
+      ]],
+    ];
+  }
+  grupos = grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
+  const usadas = new Set(grupos.flatMap(([, abas]) => abas.map((a) => a.id)));
+  const ops = new Set(userCanManageUsers() ? opsTabs.map((a) => a.id) : []);
+  const mais = todasAsAbas.filter((a) => tem(a.id) && !usadas.has(a.id) && !ops.has(a.id));
+  return `
+    ${grupos.map(([t, abas]) => sidebarTabGroup(t, abas)).join("")}
+    ${sidebarSubGroup("Mais ferramentas", mais, "maisFerramentasOpen")}
+    ${userCanManageUsers() ? sidebarTabGroup("Operações", opsTabs) : ""}`;
+}
+
+/** Número do Meu Dia que vira atalho para a tela que já existe. */
+function l27Card(titulo, valor, sufixo, pctBarra, rodape, link, acao, cor) {
+  return `
+    <div class="l27-card">
+      <div class="l27-card-tit">${escapeHtml(titulo)}</div>
+      <div class="l27-card-val">${valor} <small>${escapeHtml(sufixo)}</small></div>
+      <div class="mec-barra"><div style="width:${Math.max(0, Math.min(100, pctBarra))}%;background:${cor}"></div></div>
+      <div class="text-small">${rodape}</div>
+      ${link ? `<button class="l27-link" onclick="${acao}">${escapeHtml(link)} →</button>` : ""}
+    </div>`;
+}
+
+function l27Titulo() {
+  if (!layout2027Ativo()) return null;
+  if (state.activeTab === "crm-agenda") {
+    return roleIsSeller()
+      ? { title: "Meu Dia", description: "Contatos ativos, cotações e retornos — fila → registrar → próximo passo." }
+      : { title: "Rito diário", description: "Conferir no CRM e reforçar com a equipe." };
+  }
+  if (state.activeTab === "executivo") {
+    return roleIsSeller()
+      ? { title: "Meus Números", description: "Meta, venda, projeção, devolução, mix e ticket do mês." }
+      : { title: "Números da equipe", description: "Meta, venda, projeção, devolução, mix e ticket da equipe." };
+  }
+  return null;
+}
+
+function l27FarolVendedorHtml() {
+  if (!layout2027Ativo() || !roleIsSeller()) return "";
+  const s = state.dashboard?.summary;
+  const t = state.mec?.data?.today;
+  const ating = Number(s?.goalAttainmentPct || 0);
+  const proj = Number(s?.projectedGoalAttainmentPct || 0);
+  const cli = Number(s?.distinctClients || 0);
+  const corVenda = proj >= 100 ? "#2f9e7d" : (proj >= 90 ? "#c7831d" : "#d9534f");
+  return `
+    <div class="l27-farol">
+      ${t ? l27Card("Contatos ativos", t.activeDone, `de ${t.goal} hoje`, (100 * t.activeDone) / Math.max(1, t.goal),
+          `${t.attempts} tentativa${t.attempts === 1 ? "" : "s"} (não atendeu / pediu retorno) — mandou o WhatsApp?`, "Ver contatos registrados",
+          "switchTab('contatos')", "#2f9e7d") : ""}
+      ${s ? l27Card("Clientes positivados", number(cli), `de ${L27_META_POSITIVADOS} no mês`, (100 * cli) / L27_META_POSITIVADOS,
+          cli >= L27_META_POSITIVADOS ? "Meta de positivação batida" : `Faltam ${L27_META_POSITIVADOS - cli} para os ${L27_META_POSITIVADOS}`,
+          "Ver clientes sem compra", "switchTab('crm-clientes')", "#2f9e7d") : ""}
+      ${s ? l27Card("Vendas líquidas", `${Math.round(ating)}%`, "da meta do mês", ating,
+          `${currency(s.revenueNet)} de ${currency(s.revenueGoal)} · projeção ${Math.round(proj)}%`,
+          "Ver minha performance", "switchTab('executivo')", corVenda) : ""}
+    </div>
+    ${l27ReforcoBannerHtml()}`;
+}
+
+// ─── Reforço do dia ──────────────────────────────────────────────────────────
+function reforcoState() {
+  if (!state.reforco) {
+    state.reforco = { data: null, carregando: false, erro: "", unit: "", busca: "", resultados: [],
+                      form: null, salvando: false, aviso: "" };
+  }
+  return state.reforco;
+}
+
+async function reforcoLoad(unit) {
+  const r = reforcoState();
+  if (r.carregando) return;
+  r.carregando = true;
+  try {
+    const q = unit ? `?unit=${encodeURIComponent(unit)}` : "";
+    r.data = await api(`/api/crm/reforco${q}`);
+    r.unit = r.data.unit;
+    r.erro = "";
+    if (r.data.canEdit && (!r.form || r.form.unit !== r.data.unit)) r.form = reforcoFormDe(r.data.current, r.data);
+  } catch (e) {
+    r.erro = e.message;
+  } finally {
+    r.carregando = false;
+  }
+  requestRender();
+}
+
+function reforcoHojeISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function reforcoFormDe(atual, data) {
+  const hoje = data?.today || reforcoHojeISO();
+  if (!atual) return { id: null, unit: data?.unit || "", validFrom: hoje, validTo: hoje, campaign: "", campaignLink: "", products: [] };
+  return { id: atual.id, unit: atual.unit, validFrom: atual.validFrom, validTo: atual.validTo,
+           campaign: atual.campaign, campaignLink: atual.campaignLink,
+           products: (atual.products || []).map((p) => ({ ...p })) };
+}
+
+function reforcoDataBr(iso) { return String(iso || "").split("-").reverse().slice(0, 2).join("/"); }
+
+function reforcoProdutosTexto(c) {
+  return (c?.products || []).map((p) => [p.name, p.brand].filter(Boolean).join(" ")).join(" · ");
+}
+
+function l27ReforcoBannerHtml() {
+  if (!layout2027Ativo()) return "";
+  const r = reforcoState();
+  if (!r.data && !r.carregando && !r.erro) reforcoLoad();
+  const c = r.data?.current;
+  if (!c) return "";
+  return `
+    <div class="l27-reforco">
+      <div class="l27-reforco-tit">REFORÇO DO GERENTE · ${escapeHtml(reforcoDataBr(c.validFrom))}${c.validTo !== c.validFrom ? ` a ${escapeHtml(reforcoDataBr(c.validTo))}` : ""}</div>
+      ${(c.products || []).map((p) => `
+        <div class="l27-reforco-prod"><b>${escapeHtml(p.name)}</b>${p.brand ? ` · ${escapeHtml(p.brand)}` : ""}${p.ref ? ` <span>(${escapeHtml(p.ref)})</span>` : ""}
+          ${p.pitch ? `<div class="l27-reforco-arg">“${escapeHtml(p.pitch)}”</div>` : ""}</div>`).join("")}
+      ${c.campaign ? `<div class="l27-reforco-camp">Ação de marketing: <b>${escapeHtml(c.campaign)}</b>
+        ${c.campaignLink ? ` · <a href="${escapeHtml(c.campaignLink)}" target="_blank" rel="noopener">abrir material</a>` : ""}</div>` : ""}
+    </div>`;
+}
+
+/** Roteiro do Rito diário no topo da Missão do Dia do gerente. */
+function l27RitoGerenteHtml() {
+  if (!layout2027Ativo() || roleIsSeller()) return "";
+  const r = reforcoState();
+  if (!r.data && !r.carregando && !r.erro) reforcoLoad();
+  const c = r.data?.current;
+  const passo = (n, titulo, texto, botao, acao) => `
+    <div class="l27-passo">
+      <span class="l27-passo-n">${n}</span>
+      <div class="l27-passo-txt"><b>${titulo}</b><span>${texto}</span></div>
+      ${botao ? `<button class="btn btn-sm btn-secondary" onclick="${acao}">${botao}</button>` : ""}
+    </div>`;
+  return `
+    <div class="panel l27-rito">
+      <div class="l27-rito-cab">
+        <div><div class="l27-rito-eyebrow">RITO DIÁRIO DO GERENTE</div>
+          <div class="text-small">Conferir no CRM e reforçar com a equipe — nesta ordem.</div></div>
+      </div>
+      ${passo(1, "Contatos de cada vendedor", "Placar de ontem logo abaixo. Clique no nome para abrir os números do vendedor.", "", "")}
+      ${passo(2, "Carteiras: clientes sem compra", "Quem tem mais cliente parado recebe ajuda hoje.", "Abrir carteiras", "switchTab('crm-clientes')")}
+      ${passo(3, "PJ e recorrentes sem vendedor", "Distribuir para quem vai atender.", "Abrir lista", "switchTab('sem-vendedor')")}
+      ${passo(4, "Reforço do dia",
+        c ? `Publicado: ${escapeHtml(reforcoProdutosTexto(c) || c.campaign)} · visto por ${c.views || 0} de ${r.data.teamSize || 0}`
+          : "Ainda não publicado hoje: produto(s) e campanha para a equipe oferecer.",
+        c ? "Editar reforço" : "Cadastrar reforço", "switchTab('crm-reforco')")}
+    </div>`;
+}
+
+/** Nome do vendedor no placar → números dele no Executivo (tela atual). */
+function l27AbrirNumerosVendedor(nome) {
+  const limpa = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\(.*?\)/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+  const alvo = limpa(nome);
+  const opcoes = state.options?.sellers || [];
+  const achado = opcoes.find((s) => limpa(s) === alvo)
+    || opcoes.find((s) => limpa(s).startsWith(alvo) || alvo.startsWith(limpa(s)));
+  state.filters.seller = achado || nome;
+  switchTab("executivo");
+  applyMainFilters();
+}
+
+// Tela de cadastro. Campos guardam no estado a cada tecla, sem redesenhar;
+// a busca repinta só a lista de resultados para não tirar o cursor do campo.
+let reforcoBuscaTimer = null;
+function reforcoBuscar(valor) {
+  const r = reforcoState();
+  r.busca = valor;
+  clearTimeout(reforcoBuscaTimer);
+  reforcoBuscaTimer = setTimeout(async () => {
+    if (String(valor).trim().length < 2) { r.resultados = []; reforcoPintarResultados(); return; }
+    try {
+      const d = await api(`/api/crm/reforco/produtos?unit=${encodeURIComponent(r.unit)}&q=${encodeURIComponent(valor)}`);
+      if (r.busca !== valor) return;
+      r.resultados = d.items || [];
+      r.buscaErro = "";
+    } catch (e) {
+      r.resultados = [];
+      r.buscaErro = e.message;
+    }
+    reforcoPintarResultados();
+  }, 300);
+}
+
+function reforcoResultadosHtml() {
+  const r = reforcoState();
+  if (r.buscaErro) return `<div class="message error">${escapeHtml(r.buscaErro)}</div>`;
+  if (String(r.busca || "").trim().length < 2) return "";
+  if (!r.resultados.length) return `<div class="text-small" style="padding:8px 2px">Nenhum produto com estoque nesta unidade para essa busca.</div>`;
+  const cheio = (r.form?.products || []).length >= (r.data?.maxProducts || 3);
+  const escolhidos = new Set((r.form?.products || []).map((p) => p.code));
+  return r.resultados.map((it, i) => `
+    <div class="l27-result">
+      <div><b>${escapeHtml(it.name)}</b> <span class="text-small">${escapeHtml([it.brand, it.ref, it.code].filter(Boolean).join(" · "))}</span>
+        <div class="text-small">Estoque ${number(it.stock)} · ${currency(it.price)}${it.frequency ? ` · giro ${escapeHtml(it.frequency)}` : ""}</div></div>
+      <button class="btn btn-sm ${escolhidos.has(it.code) ? "btn-ghost" : "btn-primary"}" ${cheio || escolhidos.has(it.code) ? "disabled" : ""}
+        onclick="reforcoAdicionar(${i})">${escolhidos.has(it.code) ? "Escolhido" : "Adicionar"}</button>
+    </div>`).join("");
+}
+
+function reforcoPintarResultados() {
+  const el = document.getElementById("reforco-resultados");
+  if (el) el.innerHTML = reforcoResultadosHtml();
+}
+
+function reforcoAdicionar(i) {
+  const r = reforcoState();
+  const it = r.resultados[i];
+  if (!it || !r.form) return;
+  if (r.form.products.length >= (r.data?.maxProducts || 3)) return;
+  if (r.form.products.some((p) => p.code === it.code)) return;
+  r.form.products.push({ code: it.code, name: it.name, brand: it.brand, ref: it.ref, stock: it.stock, pitch: "" });
+  requestRender();
+}
+
+function reforcoRemover(i) {
+  const r = reforcoState();
+  r.form.products.splice(i, 1);
+  requestRender();
+}
+
+function reforcoCampo(campo, valor) {
+  const r = reforcoState();
+  if (r.form) r.form[campo] = valor;
+}
+
+function reforcoPitch(i, valor) {
+  const r = reforcoState();
+  if (r.form?.products[i]) r.form.products[i].pitch = valor;
+}
+
+function reforcoRepetirUltimo() {
+  const r = reforcoState();
+  const ultimo = (r.data?.history || [])[0];
+  if (!ultimo) return;
+  const hoje = r.data.today || reforcoHojeISO();
+  r.form = { ...reforcoFormDe(ultimo, r.data), id: null, validFrom: hoje, validTo: hoje };
+  requestRender();
+}
+
+function reforcoNovo() {
+  const r = reforcoState();
+  r.form = reforcoFormDe(null, r.data);
+  requestRender();
+}
+
+function reforcoEditar(id) {
+  const r = reforcoState();
+  const item = (r.data?.history || []).find((h) => h.id === id);
+  if (item) { r.form = reforcoFormDe(item, r.data); requestRender(); }
+}
+
+async function reforcoSalvar() {
+  const r = reforcoState();
+  if (!r.form || r.salvando) return;
+  r.salvando = true;
+  r.aviso = "";
+  requestRender();
+  try {
+    r.data = await api("/api/crm/reforco/save", { method: "POST", body: JSON.stringify({ ...r.form, unit: r.unit }) });
+    r.form = reforcoFormDe(r.data.current, r.data);
+    r.aviso = "Publicado. A equipe vê no Meu Dia.";
+    r.avisoErro = false;
+  } catch (e) {
+    r.aviso = e.message;
+    r.avisoErro = true;
+  } finally {
+    r.salvando = false;
+  }
+  requestRender();
+}
+
+async function reforcoExcluir(id) {
+  if (!confirm("Excluir este reforço? Ele some do Meu Dia da equipe.")) return;
+  const r = reforcoState();
+  try {
+    r.data = await api("/api/crm/reforco/delete", { method: "POST", body: JSON.stringify({ id, unit: r.unit }) });
+    r.form = reforcoFormDe(r.data.current, r.data);
+    r.aviso = "Reforço excluído.";
+    r.avisoErro = false;
+  } catch (e) {
+    r.aviso = e.message;
+    r.avisoErro = true;
+  }
+  requestRender();
+}
+
+function reforcoView() {
+  const r = reforcoState();
+  if (!r.data) {
+    if (!r.carregando && !r.erro) reforcoLoad();
+    return `<div class="loader panel">${r.erro ? escapeHtml(r.erro) : "Carregando reforço do dia…"}</div>`;
+  }
+  const d = r.data;
+  const f = r.form || reforcoFormDe(null, d);
+  const max = d.maxProducts || 3;
+  const campo = (rotulo, html) => `<label class="l27-campo"><span>${rotulo}</span>${html}</label>`;
+  return `
+    <div class="l27-reforco-tela">
+      <div class="stack" style="min-width:0">
+        ${(d.units || []).length > 1 ? `
+          <div class="form-card" style="padding:12px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <span style="font-size:12px;font-weight:700;color:var(--muted)">UNIDADE</span>
+            <select onchange="state.reforco.form=null;reforcoLoad(this.value)">
+              ${d.units.map((u) => `<option value="${escapeHtml(u)}" ${u === d.unit ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+            </select>
+          </div>` : ""}
+
+        <div class="form-card">
+          <div class="section-title"><div><h3>1 · Produtos para oferecer</h3>
+            <div class="text-small">Até ${max} por dia. Só aparece produto com estoque em ${escapeHtml(d.unit)}.</div></div>
+            ${f.id ? `<button class="btn btn-ghost btn-sm" onclick="reforcoNovo()">+ Novo reforço</button>` : ""}</div>
+          ${campo("Buscar no catálogo (código, referência ou descrição)",
+            `<input id="reforco-busca" type="search" autocomplete="off" value="${escapeHtml(r.busca)}" placeholder="ex.: kit embreagem, pastilha, 0986…"
+              oninput="reforcoBuscar(this.value)" ${f.products.length >= max ? "disabled" : ""}>`)}
+          ${f.products.length >= max ? `<div class="text-small">Limite de ${max} produtos. Remova um para trocar.</div>` : ""}
+          <div id="reforco-resultados" class="l27-resultados">${reforcoResultadosHtml()}</div>
+          ${f.products.length ? `
+            <div class="table-wrap"><table class="mec-tabela">
+              <thead><tr><th>Produto</th><th>Argumento para o vendedor</th><th></th></tr></thead>
+              <tbody>${f.products.map((p, i) => `
+                <tr><td><b>${escapeHtml(p.name)}</b><div class="text-small">${escapeHtml([p.brand, p.ref, p.code].filter(Boolean).join(" · "))}</div></td>
+                  <td><input value="${escapeHtml(p.pitch || "")}" maxlength="200" placeholder="frase curta para usar no contato"
+                    oninput="reforcoPitch(${i}, this.value)" style="width:100%"></td>
+                  <td><button class="btn btn-ghost btn-sm" onclick="reforcoRemover(${i})" aria-label="Remover ${escapeHtml(p.name)}">remover</button></td></tr>`).join("")}
+              </tbody></table></div>` : `<div class="text-small" style="margin-top:6px">Nenhum produto escolhido.</div>`}
+        </div>
+
+        <div class="form-card">
+          <h3 style="margin:0 0 10px">2 · Ação de marketing (se houver)</h3>
+          ${campo("Campanha", `<input value="${escapeHtml(f.campaign)}" maxlength="200" oninput="reforcoCampo('campaign', this.value)" placeholder="ex.: Semana da troca de óleo">`)}
+          ${campo("Link ou material (opcional)", `<input value="${escapeHtml(f.campaignLink)}" maxlength="500" oninput="reforcoCampo('campaignLink', this.value)" placeholder="link do encarte ou post">`)}
+        </div>
+
+        <div class="form-card">
+          <h3 style="margin:0 0 10px">3 · Até quando vale</h3>
+          <div class="l27-datas">
+            ${campo("Vale de", `<input type="date" value="${escapeHtml(f.validFrom)}" onchange="reforcoCampo('validFrom', this.value)">`)}
+            ${campo("Até", `<input type="date" value="${escapeHtml(f.validTo)}" onchange="reforcoCampo('validTo', this.value)">`)}
+          </div>
+          <div class="text-small" style="margin-top:6px">Vale para todos os vendedores de ${escapeHtml(d.unit)}.</div>
+          ${r.aviso ? `<div class="message ${r.avisoErro ? "error" : ""}" style="margin-top:10px">${escapeHtml(r.aviso)}</div>` : ""}
+          <div class="actions" style="margin-top:12px;justify-content:flex-end">
+            ${(d.history || []).length && !f.id ? `<button class="btn btn-secondary" onclick="reforcoRepetirUltimo()">Repetir o último</button>` : ""}
+            <button class="btn btn-primary" ${r.salvando ? "disabled" : ""} onclick="reforcoSalvar()">
+              ${r.salvando ? "Publicando…" : (f.id ? "Salvar alterações" : "Publicar para a equipe")}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stack" style="min-width:0">
+        <div class="l27-reforco" style="margin:0">
+          <div class="l27-reforco-tit">HOJE NO MEU DIA DA EQUIPE</div>
+          ${d.current ? `
+            ${(d.current.products || []).map((p) => `<div class="l27-reforco-prod"><b>${escapeHtml(p.name)}</b>${p.brand ? ` · ${escapeHtml(p.brand)}` : ""}
+              ${p.pitch ? `<div class="l27-reforco-arg">“${escapeHtml(p.pitch)}”</div>` : ""}</div>`).join("")}
+            ${d.current.campaign ? `<div class="l27-reforco-camp">Ação de marketing: <b>${escapeHtml(d.current.campaign)}</b></div>` : ""}
+            <div class="l27-reforco-camp">Visto por ${d.current.views || 0} de ${d.teamSize || 0} vendedores</div>`
+            : `<div class="l27-reforco-camp">Nenhum reforço valendo hoje.</div>`}
+        </div>
+        <div class="form-card">
+          <h3 style="margin:0 0 8px">Últimos reforços</h3>
+          ${(d.history || []).length ? (d.history || []).map((h) => `
+            <div class="l27-hist">
+              <div><b>${escapeHtml(reforcoDataBr(h.validFrom))}${h.validTo !== h.validFrom ? `–${escapeHtml(reforcoDataBr(h.validTo))}` : ""}</b>
+                · ${escapeHtml(reforcoProdutosTexto(h) || h.campaign || "—")}
+                <div class="text-small">visto por ${h.views || 0} · ${escapeHtml(h.createdBy)}</div></div>
+              <div style="display:flex;gap:4px">
+                <button class="btn btn-ghost btn-sm" onclick="reforcoEditar(${h.id})">editar</button>
+                <button class="btn btn-ghost btn-sm" onclick="reforcoExcluir(${h.id})">excluir</button>
+              </div>
+            </div>`).join("") : `<div class="text-small">Nenhum reforço cadastrado ainda.</div>`}
+        </div>
+      </div>
     </div>`;
 }

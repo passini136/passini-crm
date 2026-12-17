@@ -2414,3 +2414,42 @@ tbody tr:hover {
 .pesq-resp-texto { font-size:15px; line-height:1.6; background:#f7f9fc;
   border-left:3px solid #c3ccda; border-radius:0 6px 6px 0; padding:9px 12px;
   white-space:pre-wrap; }
+
+/* ─── Layout 2027: MEC e Ritos no topo ─────────────────────────────────── */
+.l27-navtag { margin-left: auto; font-size: 11px; font-weight: 700; background: #f4c25f; color: #0f3044; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.l27-previa { margin-top: 10px; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 6px; }
+.l27-previa-tit { font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--muted); }
+.l27-previa select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12px; }
+.l27-unidades { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.l27-unidade { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.l27-tag { font-size: 11px; font-weight: 700; color: var(--muted); background: var(--panel-soft); border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+.l27-tag.ok { color: #fff; background: var(--good); }
+.l27-farol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; }
+.l27-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.l27-card-tit { font-size: 13px; font-weight: 600; color: var(--muted); }
+.l27-card-val { font-size: 28px; font-weight: 800; color: var(--accent); line-height: 1.1; }
+.l27-card-val small { font-size: 14px; font-weight: 600; color: var(--muted); }
+.l27-link { background: none; border: none; padding: 0; font: inherit; font-size: 13px; font-weight: 700; color: var(--accent); cursor: pointer; text-align: left; align-self: flex-start; }
+.l27-link:hover { text-decoration: underline; }
+.l27-reforco { background: #0f3044; color: #e8f1f6; border-radius: 14px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; }
+.l27-reforco-tit { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: #f4c25f; }
+.l27-reforco-prod { font-size: 15px; }
+.l27-reforco-prod span { color: #a9c2d1; font-size: 13px; }
+.l27-reforco-arg { font-size: 13px; color: #cfe0ea; font-style: italic; margin-top: 2px; }
+.l27-reforco-camp { font-size: 13px; color: #a9c2d1; }
+.l27-reforco-camp a { color: #f4c25f; }
+.l27-rito { padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.l27-rito-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--accent); }
+.l27-passo { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.l27-passo-n { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none; }
+.l27-passo-txt { flex: 1 1 240px; display: flex; flex-direction: column; font-size: 14px; }
+.l27-passo-txt span { font-size: 12.5px; color: var(--muted); }
+.l27-reforco-tela { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 980px) { .l27-reforco-tela { grid-template-columns: minmax(0, 1fr); } }
+.l27-campo { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
+.l27-campo input, .l27-campo select { font: inherit; font-size: 14px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); }
+.l27-datas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+.l27-resultados { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 320px; overflow-y: auto; }
+.l27-result { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.l27-hist { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.l27-reforco-tela td input { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); }

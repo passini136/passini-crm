@@ -1269,6 +1269,31 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_mec_checks_kind
             ON mec_checks(company_id, kind, client_code, created_at);
 
+        -- Reforço do dia (layout 2027): o gerente escolhe até 3 produtos com
+        -- estoque na unidade e a campanha; aparece no Meu Dia dos vendedores.
+        CREATE TABLE IF NOT EXISTS crm_reforco (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL,
+            unit_name TEXT NOT NULL,
+            valid_from TEXT NOT NULL,
+            valid_to TEXT NOT NULL,
+            campaign TEXT,
+            campaign_link TEXT,
+            products_json TEXT NOT NULL DEFAULT '[]',
+            created_by_user_id INTEGER,
+            created_by_name TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_crm_reforco_unit
+            ON crm_reforco(company_id, unit_name, valid_from, valid_to);
+        CREATE TABLE IF NOT EXISTS crm_reforco_views (
+            reforco_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            seen_at TEXT NOT NULL,
+            PRIMARY KEY (reforco_id, user_id)
+        );
+
             CREATE TABLE IF NOT EXISTS crm_agenda_actions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 company_id INTEGER NOT NULL,
@@ -2172,6 +2197,51 @@ def aplicar_liberacao_por_unidade(conn: sqlite3.Connection, user: Any, perfil: d
     for modulo in travados:
         if not (minhas & unidades_liberadas(conn, user["company_id"], FEATURE_GATES[modulo])):
             perfil["modules"] = [m for m in perfil["modules"] if m != modulo]
+
+
+# Recursos liberados por unidade que não são uma tela do perfil. O "layout2027"
+# troca o menu e a tela inicial de vendedor e gerente (MEC e Ritos no topo).
+# Enquanto a unidade não é liberada, a equipe segue no menu atual; quem
+# gerencia usuários pode olhar a prévia antes de liberar.
+FEATURES_LIBERAVEIS: dict[str, str] = {
+    "cotacoes": "Cotações do Dia e piloto do MEC",
+    "layout2027": "Layout 2027 — MEC e Ritos no topo do menu",
+}
+
+
+def layout2027_liberado(conn: sqlite3.Connection, user: Any) -> bool:
+    try:
+        return bool(unidades_do_usuario(conn, user) & unidades_liberadas(conn, user["company_id"], "layout2027"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def liberacoes_feature(conn: sqlite3.Connection, user: Any, metodo: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    perfil = get_access_profile_for_user(conn, user)
+    if not perfil or not perfil.get("canManageUsers"):
+        return 403, {"error": "Só a diretoria libera recursos por unidade."}
+    feature = normalize_whitespace(payload.get("feature")) or ""
+    if feature not in FEATURES_LIBERAVEIS:
+        return 400, {"error": "Recurso desconhecido."}
+    cid = user["company_id"]
+    if metodo == "POST":
+        unidade = normalize_unit(payload.get("unit"))
+        if unidade not in CANONICAL_UNITS:
+            return 400, {"error": "Unidade inválida."}
+        liberar = bool(payload.get("released"))
+        if liberar:
+            conn.execute(
+                "INSERT OR IGNORE INTO feature_releases (company_id, feature, unit_name, released_at, released_by_user_id) "
+                "VALUES (?, ?, ?, ?, ?)", (cid, feature, unidade, now_iso(), user["id"]))
+        else:
+            conn.execute("DELETE FROM feature_releases WHERE company_id = ? AND feature = ? AND unit_name = ?",
+                         (cid, feature, unidade))
+        audit_log(conn, cid, user["id"], "liberar" if liberar else "recolher", "feature_releases", unidade,
+                  {"feature": feature})
+        conn.commit()
+    liberadas = unidades_liberadas(conn, cid, feature)
+    return 200, {"feature": feature, "label": FEATURES_LIBERAVEIS[feature],
+                 "units": [{"unit": u, "released": u in liberadas} for u in CANONICAL_UNITS]}
 
 
 def upsert_access_profile(
@@ -30054,6 +30124,239 @@ def rota_mec(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados:
     return 404, {"error": "Rota não encontrada."}
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Reforço do dia (layout 2027)
+#
+# O gerente cadastra até 3 produtos com estoque na unidade, uma frase de
+# argumento para cada um e a campanha (se houver). O vendedor vê no Meu Dia.
+# Só existe para quem está no layout 2027 (unidade liberada) ou para quem
+# gerencia usuários (prévia antes de liberar).
+# ─────────────────────────────────────────────────────────────────────────────
+REFORCO_MAX_PRODUTOS = 3
+
+
+def _reforco_ctx(conn: sqlite3.Connection, user: Any) -> dict[str, Any] | None:
+    perfil = get_access_profile_for_user(conn, user)
+    if not perfil:
+        return None
+    gerencia = bool(perfil.get("canManageUsers"))
+    if not gerencia and not layout2027_liberado(conn, user):
+        return None
+    try:
+        unidade = normalize_unit(unidade_de_exibicao(conn, user["company_id"], user)) or ""
+    except Exception:  # noqa: BLE001
+        unidade = ""
+    if not unidade:
+        vinculadas = linked_units_for_user(user)
+        if len(vinculadas) == 1:
+            unidade = normalize_unit(vinculadas[0]) or ""
+    permitidas = crm_allowed_units_for_user(conn, user)   # None = todas
+    return {
+        "proprio": (perfil.get("dataScope") or "todos") == "proprio",
+        "gerencia": gerencia,
+        "minha_unidade": unidade,
+        "unidades": [normalize_unit(u) for u in permitidas] if permitidas is not None else None,
+    }
+
+
+def _reforco_unidade(ctx: dict[str, Any], pedida: Any) -> str:
+    """Unidade que a pessoa pode ver/cadastrar. Vendedor: sempre a dele."""
+    if ctx["proprio"]:
+        return ctx["minha_unidade"]
+    pedida = normalize_unit(pedida) if pedida else ""
+    opcoes = ctx["unidades"] if ctx["unidades"] is not None else list(CANONICAL_UNITS)
+    if pedida and pedida in opcoes:
+        return pedida
+    if ctx["minha_unidade"] and ctx["minha_unidade"] in opcoes:
+        return ctx["minha_unidade"]
+    return opcoes[0] if opcoes else ""
+
+
+def _reforco_dict(r: sqlite3.Row, vistos: int | None = None) -> dict[str, Any]:
+    try:
+        produtos = json.loads(r["products_json"] or "[]")
+    except ValueError:
+        produtos = []
+    d = {"id": r["id"], "unit": r["unit_name"], "validFrom": r["valid_from"], "validTo": r["valid_to"],
+         "campaign": r["campaign"] or "", "campaignLink": r["campaign_link"] or "",
+         "products": produtos, "createdBy": r["created_by_name"] or "",
+         "updatedAt": (r["updated_at"] or "")[:16].replace("T", " ")}
+    if vistos is not None:
+        d["views"] = vistos
+    return d
+
+
+def _reforco_vigente(conn: sqlite3.Connection, cid: int, unidade: str, dia: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM crm_reforco WHERE company_id = ? AND unit_name = ? AND valid_from <= ? AND valid_to >= ? "
+        "ORDER BY valid_from DESC, id DESC LIMIT 1", (cid, unidade, dia, dia)).fetchone()
+
+
+def _reforco_equipe(conn: sqlite3.Connection, cid: int, unidade: str) -> int:
+    """Quantos vendedores ativos da unidade deveriam ver o reforço."""
+    total = 0
+    for u in conn.execute("SELECT * FROM users WHERE company_id = ? AND is_active = 1 AND role = 'Vendedor'",
+                          (cid,)).fetchall():
+        if unidade in unidades_do_usuario(conn, u):
+            total += 1
+    return total
+
+
+def reforco_ler(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    cid = user["company_id"]
+    unidade = _reforco_unidade(ctx, params.get("unit"))
+    hoje = today_in_brazil().isoformat()
+    atual = _reforco_vigente(conn, cid, unidade, hoje) if unidade else None
+    if ctx["proprio"]:
+        if atual is not None:
+            conn.execute("INSERT OR IGNORE INTO crm_reforco_views (reforco_id, user_id, seen_at) VALUES (?, ?, ?)",
+                         (atual["id"], user["id"], now_iso()))
+            conn.commit()
+        return {"unit": unidade, "current": _reforco_dict(atual) if atual is not None else None, "canEdit": False}
+    vistos = {r["reforco_id"]: int(r["n"]) for r in conn.execute(
+        "SELECT v.reforco_id, COUNT(*) AS n FROM crm_reforco_views v JOIN crm_reforco r ON r.id = v.reforco_id "
+        "WHERE r.company_id = ? AND r.unit_name = ? GROUP BY v.reforco_id", (cid, unidade)).fetchall()}
+    historico = [_reforco_dict(r, vistos.get(r["id"], 0)) for r in conn.execute(
+        "SELECT * FROM crm_reforco WHERE company_id = ? AND unit_name = ? ORDER BY valid_from DESC, id DESC LIMIT 10",
+        (cid, unidade)).fetchall()]
+    opcoes = ctx["unidades"] if ctx["unidades"] is not None else list(CANONICAL_UNITS)
+    return {"unit": unidade, "units": opcoes, "today": hoje,
+            "current": _reforco_dict(atual, vistos.get(atual["id"], 0)) if atual is not None else None,
+            "history": historico, "teamSize": _reforco_equipe(conn, cid, unidade) if unidade else 0,
+            "canEdit": True, "maxProducts": REFORCO_MAX_PRODUTOS}
+
+
+def reforco_produtos(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """Busca no catálogo por código, referência, GTIN ou descrição — só item
+    com saldo na unidade, porque reforçar peça que não tem é mandar o vendedor
+    oferecer o que não pode entregar."""
+    cid = user["company_id"]
+    unidade = _reforco_unidade(ctx, params.get("unit"))
+    termo = normalize_whitespace(params.get("q"))
+    if len(termo) < 2 or not unidade:
+        return {"items": [], "unit": unidade}
+    palavras = [w for w in normalize_upper(termo).split() if w][:4]
+    conds, args = [], []
+    for w in palavras:
+        conds.append("(UPPER(ic.item_code) LIKE ? OR UPPER(COALESCE(ic.manufacturer_ref,'')) LIKE ? "
+                     "OR UPPER(COALESCE(ic.gtin,'')) LIKE ? OR UPPER(COALESCE(ic.item_type,'')) LIKE ? "
+                     "OR UPPER(COALESCE(ic.sub_description,'')) LIKE ? OR UPPER(COALESCE(ic.brand_name,'')) LIKE ? "
+                     "OR UPPER(COALESCE(ic.application,'')) LIKE ?)")
+        args.extend([f"%{w}%"] * 7)
+    linhas = conn.execute(
+        f"""
+        SELECT ic.item_code, ic.item_type, ic.sub_description, ic.manufacturer_ref, ic.brand_name,
+               ic.item_subgroup, ic.sale_price, s.quantity, s.sales_frequency
+        FROM item_stock s
+        JOIN item_catalog ic ON ic.company_id = s.company_id AND ic.item_code = s.item_code
+        WHERE s.company_id = ? AND s.unit_name = ? AND s.quantity > 0 AND {' AND '.join(conds)}
+        ORDER BY COALESCE(s.sales_frequency, 'F9'), s.quantity DESC
+        LIMIT 20
+        """, (cid, unidade, *args)).fetchall()
+    return {"unit": unidade, "items": [{
+        "code": r["item_code"],
+        "name": " ".join(p for p in (r["item_type"] or "", r["sub_description"] or "") if p).strip() or r["item_code"],
+        "ref": r["manufacturer_ref"] or "", "brand": r["brand_name"] or "", "line": r["item_subgroup"] or "",
+        "price": float(r["sale_price"] or 0), "stock": float(r["quantity"] or 0),
+        "frequency": r["sales_frequency"] or "",
+    } for r in linhas]}
+
+
+def reforco_salvar(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    if ctx["proprio"]:
+        return 403, {"error": "Só o gerente cadastra o reforço do dia."}
+    cid = user["company_id"]
+    unidade = _reforco_unidade(ctx, dados.get("unit"))
+    if not unidade:
+        return 400, {"error": "Escolha a unidade."}
+    hoje = today_in_brazil().isoformat()
+    de = normalize_whitespace(dados.get("validFrom")) or hoje
+    ate = normalize_whitespace(dados.get("validTo")) or de
+    try:
+        date.fromisoformat(de)
+        date.fromisoformat(ate)
+    except ValueError:
+        return 400, {"error": "Data inválida."}
+    if ate < de:
+        return 400, {"error": "A data final é antes da inicial."}
+    produtos = []
+    for p in (dados.get("products") or [])[:REFORCO_MAX_PRODUTOS]:
+        codigo = normalize_whitespace((p or {}).get("code"))
+        if not codigo:
+            continue
+        cat = conn.execute("SELECT item_code, item_type, sub_description, manufacturer_ref, brand_name "
+                           "FROM item_catalog WHERE company_id = ? AND item_code = ?", (cid, codigo)).fetchone()
+        if not cat:
+            return 400, {"error": f"Produto {codigo} não está no catálogo."}
+        nome = " ".join(x for x in (cat["item_type"] or "", cat["sub_description"] or "") if x).strip() or codigo
+        produtos.append({"code": codigo, "name": nome, "ref": cat["manufacturer_ref"] or "",
+                         "brand": cat["brand_name"] or "",
+                         "pitch": normalize_whitespace((p or {}).get("pitch"))[:200]})
+    campanha = normalize_whitespace(dados.get("campaign"))[:200]
+    link = normalize_whitespace(dados.get("campaignLink"))[:500]
+    if not produtos and not campanha:
+        return 400, {"error": "Escolha ao menos um produto ou escreva a campanha."}
+    agora = now_iso()
+    nome_autor = normalize_whitespace(user["full_name"] or user["username"])
+    rid = dados.get("id")
+    if rid:
+        r = conn.execute("SELECT id FROM crm_reforco WHERE id = ? AND company_id = ? AND unit_name = ?",
+                         (rid, cid, unidade)).fetchone()
+        if not r:
+            return 404, {"error": "Reforço não encontrado."}
+        conn.execute("UPDATE crm_reforco SET valid_from = ?, valid_to = ?, campaign = ?, campaign_link = ?, "
+                     "products_json = ?, updated_at = ? WHERE id = ?",
+                     (de, ate, campanha or None, link or None, json.dumps(produtos, ensure_ascii=False), agora, rid))
+    else:
+        cur = conn.execute(
+            "INSERT INTO crm_reforco (company_id, unit_name, valid_from, valid_to, campaign, campaign_link, "
+            "products_json, created_by_user_id, created_by_name, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cid, unidade, de, ate, campanha or None, link or None, json.dumps(produtos, ensure_ascii=False),
+             user["id"], nome_autor, agora, agora))
+        rid = cur.lastrowid
+    audit_log(conn, cid, user["id"], "salvar", "crm_reforco", str(rid),
+              {"unidade": unidade, "de": de, "ate": ate, "produtos": [p["code"] for p in produtos]})
+    conn.commit()
+    return 200, reforco_ler(conn, user, ctx, {"unit": unidade})
+
+
+def reforco_excluir(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    if ctx["proprio"]:
+        return 403, {"error": "Só o gerente altera o reforço do dia."}
+    cid = user["company_id"]
+    unidade = _reforco_unidade(ctx, dados.get("unit"))
+    cur = conn.execute("DELETE FROM crm_reforco WHERE id = ? AND company_id = ? AND unit_name = ?",
+                       (dados.get("id"), cid, unidade))
+    if not cur.rowcount:
+        return 404, {"error": "Reforço não encontrado."}
+    conn.execute("DELETE FROM crm_reforco_views WHERE reforco_id = ?", (dados.get("id"),))
+    audit_log(conn, cid, user["id"], "excluir", "crm_reforco", str(dados.get("id")), {"unidade": unidade})
+    conn.commit()
+    return 200, reforco_ler(conn, user, ctx, {"unit": unidade})
+
+
+def rota_reforco(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    if path == "/api/crm/releases":
+        return liberacoes_feature(conn, user, metodo, dados)
+    ctx = _reforco_ctx(conn, user)
+    if ctx is None:
+        return 403, {"error": "O layout 2027 ainda não foi liberado para a sua unidade."}
+    try:
+        if metodo == "GET" and path == "/api/crm/reforco":
+            return 200, reforco_ler(conn, user, ctx, dados)
+        if metodo == "GET" and path == "/api/crm/reforco/produtos":
+            return 200, reforco_produtos(conn, user, ctx, dados)
+        if metodo == "POST" and path == "/api/crm/reforco/save":
+            return reforco_salvar(conn, user, ctx, dados)
+        if metodo == "POST" and path == "/api/crm/reforco/delete":
+            return reforco_excluir(conn, user, ctx, dados)
+    except sqlite3.Error as erro:
+        print(f"[reforco] {erro}", flush=True)
+        return 500, {"error": "Não consegui gravar o reforço. Tente de novo."}
+    return 404, {"error": "Rota não encontrada."}
+
+
 def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
     """Quem está respondendo, de qual unidade e com qual chave de pessoa.
 
@@ -30449,6 +30752,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     return
                 with closing(get_connection()) as conn:
                     profile = get_access_profile_for_user(conn, user)
+                    layout2027_flag = layout2027_liberado(conn, user)
                 self._set_headers(200)
                 self.wfile.write(
                     json_dumps(
@@ -30465,6 +30769,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "modules": profile["modules"] if profile else [],
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
+                                "layout2027": layout2027_flag,
                             },
                         }
                     )
@@ -31263,6 +31568,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
                 with closing(get_connection()) as conn:
                     codigo, corpo = rota_pesquisa(conn, user, "GET", path, params)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
+            if path.startswith("/api/crm/reforco") or path == "/api/crm/releases":
+                user = self._require_auth()
+                if not user:
+                    return
+                params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_reforco(conn, user, "GET", path, params)
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return
@@ -32387,6 +32702,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         print(f"[login_events] não gravou: {_erro}", flush=True)
                     conn.commit()
                     profile = get_access_profile_for_user(conn, user)
+                    layout2027_flag = layout2027_liberado(conn, user)
                 headers = {"Set-Cookie": f"{SESSION_COOKIE}={session_id}; HttpOnly; Path=/; SameSite=Lax"}
                 self._set_headers(200, extra_headers=headers)
                 self.wfile.write(
@@ -32403,6 +32719,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "modules": profile["modules"] if profile else [],
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
+                                "layout2027": layout2027_flag,
                             },
                         }
                     )
@@ -32427,6 +32744,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with closing(get_connection()) as conn:
                     codigo, corpo = rota_pesquisa(conn, user, "POST", path, payload)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
+            if path.startswith("/api/crm/reforco") or path == "/api/crm/releases":
+                user = self._require_auth()
+                if not user:
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_reforco(conn, user, "POST", path, payload)
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return
