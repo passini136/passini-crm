@@ -2457,3 +2457,5 @@ tbody tr:hover {
 .l27-previa.on { background: #0f3044; border-color: #0f3044; }
 .l27-previa.on .l27-previa-tit { color: #f4c25f; }
 .l27-previa.on .btn { color: #fff; border-color: #2a4c60; background: transparent; }
+.l27-vercomo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; background: #fff3cd; border: 1px solid #f0c36d; color: #6b4a07; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+.l27-vercomo .btn { background: #0f3044; color: #fff; border: none; }

@@ -815,7 +815,9 @@ async function bootstrap() {
     // Assistente e tutorial: carregam por último e abrem sozinhos só na
     // primeira entrada daquele perfil.
     loadAssistant(true).then(() => {
-      if (state.assistant && !state.assistant.tourSeen && (state.assistant.tour || []).length) {
+      // Na visão de outra pessoa o tutorial não abre: é a primeira entrada DELA,
+      // não da diretoria, e o "já vi" não grava (somente leitura).
+      if (state.assistant && !state.assistant.tourSeen && !state.user?.viewAs && (state.assistant.tour || []).length) {
         abrirTour(false);
       }
       requestRender();
@@ -9373,8 +9375,8 @@ function crmAgendaView() {
             <div style="background:rgba(255,255,255,0.12);border-radius:8px;padding:8px 16px;text-align:center;min-width:90px">
               ${(() => {
                 // Sem meta cadastrada o backend não devolve goalPct — evita "undefined%"
-                const gp = Number(ta.goalPct);
-                const hasGoal = Number.isFinite(gp) && Number(ta.teamGoal || 0) > 0;
+                const gp = Number(ta?.goalPct);
+                const hasGoal = Number.isFinite(gp) && Number(ta?.teamGoal || 0) > 0;
                 const color = taLoading || !hasGoal ? "#fff" : gp >= 100 ? "#2ecc71" : gp >= 60 ? "#f4c25f" : "#e74c3c";
                 const label = taLoading ? "…" : hasGoal ? `${Math.round(gp)}%` : "—";
                 return `<div style="font-size:24px;font-weight:800;color:${color};line-height:1.1">${label}</div>`;
@@ -23561,6 +23563,7 @@ function dashboardView() {
           </div>
         </nav>
         <div class="main">
+          ${l27VerComoFaixa()}
           <div class="topbar">
             <div>
               <h2>${escapeHtml(title)} ${selo_dados_ate()}</h2>
@@ -26029,7 +26032,51 @@ function l27PreviaHtml() {
         <option value="vendedor" ${p === "vendedor" ? "selected" : ""}>Prévia: menu do vendedor</option>
         <option value="gerente" ${p === "gerente" ? "selected" : ""}>Prévia: menu do gerente</option>
       </select>
+      <div class="l27-previa-tit" style="margin-top:4px">VER COMO</div>
+      ${l27VerComoSelect()}
       <button class="btn btn-ghost btn-sm" onclick="l27AbrirLiberacao()">Liberar por unidade</button>
+    </div>`;
+}
+
+// ─── Ver como outra pessoa (diretoria, somente leitura) ──────────────────────
+function l27VerComoSelect() {
+  const l = l27State();
+  if (!l.pessoas && !l.carregandoPessoas) {
+    l.carregandoPessoas = true;
+    api("/api/view-as").then((d) => { l.pessoas = d.users || []; })
+      .catch((e) => { l.pessoas = []; l.erroPessoas = e.message; })
+      .finally(() => { l.carregandoPessoas = false; requestRender(); });
+  }
+  const pessoas = l.pessoas || [];
+  const grupo = (titulo, lista) => lista.length ? `<optgroup label="${titulo}">${lista.map((u) => `
+    <option value="${u.id}">${escapeHtml(u.name)}${u.units.length ? ` · ${escapeHtml(u.units.join(", "))}` : ""}</option>`).join("")}</optgroup>` : "";
+  return `
+    <select aria-label="Ver o CRM como outra pessoa" onchange="l27VerComo(this.value)" ${pessoas.length ? "" : "disabled"}>
+      <option value="">${l.carregandoPessoas ? "Carregando…" : "Escolha um gerente ou vendedor"}</option>
+      ${grupo("Gerentes e outros", pessoas.filter((u) => !u.seller))}
+      ${grupo("Vendedores", pessoas.filter((u) => u.seller))}
+    </select>`;
+}
+
+async function l27VerComo(userId) {
+  try {
+    await api("/api/view-as", { method: "POST", body: JSON.stringify({ userId: userId ? Number(userId) : null }) });
+  } catch (e) {
+    alert(e.message);
+    return;
+  }
+  // Recarrega tudo: perfil, escopo, unidade e menu passam a ser os da pessoa
+  location.reload();
+}
+
+function l27VerComoFaixa() {
+  const v = state.user?.viewAs;
+  if (!v) return "";
+  return `
+    <div class="l27-vercomo">
+      <span>👁 Você está vendo o CRM como <b>${escapeHtml(v.name)}</b> (${escapeHtml(v.role)}${v.units?.length ? ` · ${escapeHtml(v.units.join(", "))}` : ""}).
+        Somente leitura — nada é gravado.</span>
+      <button class="btn btn-sm" onclick="l27VerComo('')">Voltar para o meu acesso</button>
     </div>`;
 }
 

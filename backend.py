@@ -1889,6 +1889,14 @@ _presenca_lock = threading.Lock()
 PRESENCA_INTERVALO_SEG = 300   # grava no máximo a cada 5 min por pessoa
 
 
+def em_visao_de_outro(user: Any) -> bool:
+    """Diretoria olhando o CRM como outra pessoa (somente leitura)."""
+    try:
+        return bool(user.get("_view_as_by"))
+    except AttributeError:
+        return False
+
+
 def registrar_presenca(user: Any) -> None:
     """Marca que esta pessoa está usando o sistema agora.
 
@@ -1898,7 +1906,7 @@ def registrar_presenca(user: Any) -> None:
 
     Nunca derruba a requisição: é registro acessório.
     """
-    if not user:
+    if not user or em_visao_de_outro(user):
         return
     try:
         uid = int(user["id"])
@@ -1929,7 +1937,7 @@ def registrar_visualizacao_cliente(
     gravação falhar, o cliente continua abrindo.
     """
     chave = normalize_client_key(client_key)
-    if not chave or not user:
+    if not chave or not user or em_visao_de_outro(user):
         return
     try:
         agora = now_iso()
@@ -30208,7 +30216,7 @@ def reforco_ler(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params
     hoje = today_in_brazil().isoformat()
     atual = _reforco_vigente(conn, cid, unidade, hoje) if unidade else None
     if ctx["proprio"]:
-        if atual is not None:
+        if atual is not None and not em_visao_de_outro(user):
             conn.execute("INSERT OR IGNORE INTO crm_reforco_views (reforco_id, user_id, seen_at) VALUES (?, ?, ?)",
                          (atual["id"], user["id"], now_iso()))
             conn.commit()
@@ -30355,6 +30363,39 @@ def rota_reforco(conn: sqlite3.Connection, user: Any, metodo: str, path: str, da
         print(f"[reforco] {erro}", flush=True)
         return 500, {"error": "Não consegui gravar o reforço. Tente de novo."}
     return 404, {"error": "Rota não encontrada."}
+
+
+# ─── Ver como outra pessoa (diretoria) ──────────────────────────────────────
+# Quem gerencia usuários escolhe um gerente ou vendedor e passa a ver o CRM
+# exatamente como ele vê (perfil, escopo, unidade e layout 2027). É somente
+# leitura: nenhum POST passa, e presença/ficha aberta/visto não são gravados,
+# para não aparecer na Atividade como se a pessoa tivesse entrado.
+_VIEW_AS_COLUNA_OK = False
+
+
+def garantir_coluna_view_as(conn: sqlite3.Connection) -> None:
+    global _VIEW_AS_COLUNA_OK
+    if _VIEW_AS_COLUNA_OK:
+        return
+    colunas = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    if "view_as_user_id" not in colunas:
+        conn.execute("ALTER TABLE sessions ADD COLUMN view_as_user_id INTEGER")
+        conn.commit()
+    _VIEW_AS_COLUNA_OK = True
+
+
+def view_as_opcoes(conn: sqlite3.Connection, real: Any) -> list[dict[str, Any]]:
+    linhas = []
+    for u in conn.execute("SELECT * FROM users WHERE company_id = ? AND is_active = 1 AND id <> ? "
+                          "ORDER BY full_name", (real["company_id"], real["id"])).fetchall():
+        u = dict(u)
+        perfil = get_access_profile_for_user(conn, u)
+        if not perfil or perfil.get("canManageUsers"):
+            continue
+        linhas.append({"id": u["id"], "name": u["full_name"] or u["username"], "role": u["role"],
+                       "units": sorted(unidades_do_usuario(conn, u)),
+                       "seller": (perfil.get("dataScope") or "todos") == "proprio"})
+    return linhas
 
 
 def _pesquisa_contexto(conn: sqlite3.Connection, user: Any) -> dict[str, Any]:
@@ -30595,23 +30636,38 @@ class AppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(file_path.read_bytes())
 
-    def _current_user(self) -> dict[str, Any] | None:
+    def _current_user(self, real_only: bool = False) -> dict[str, Any] | None:
         cookie = SimpleCookie(self.headers.get("Cookie"))
         session_cookie = cookie.get(SESSION_COOKIE)
         if not session_cookie:
             return None
         session_id = session_cookie.value
         with closing(get_connection()) as conn:
+            garantir_coluna_view_as(conn)
             row = conn.execute(
                 """
-                SELECT users.*
+                SELECT users.*, sessions.view_as_user_id AS _view_as_id
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 WHERE sessions.id = ? AND datetime(sessions.expires_at) >= datetime(?)
                 """,
                 (session_id, now_iso()),
             ).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            real = dict(row)
+            alvo_id = real.pop("_view_as_id", None)
+            if real_only or not alvo_id:
+                return real
+            perfil = get_access_profile_for_user(conn, real)
+            alvo = conn.execute("SELECT * FROM users WHERE id = ? AND company_id = ? AND is_active = 1",
+                                (alvo_id, real["company_id"])).fetchone()
+            if not perfil or not perfil.get("canManageUsers") or not alvo:
+                return real
+            visto = dict(alvo)
+            visto["_view_as_by"] = real["id"]
+            visto["_view_as_by_name"] = real["full_name"] or real["username"]
+            return visto
 
     def _require_auth(self) -> dict[str, Any] | None:
         user = self._current_user()
@@ -30752,7 +30808,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     return
                 with closing(get_connection()) as conn:
                     profile = get_access_profile_for_user(conn, user)
-                    layout2027_flag = layout2027_liberado(conn, user)
+                    layout2027_flag = layout2027_liberado(conn, user) or em_visao_de_outro(user)
+                    visao = ({"name": user["full_name"] or user["username"], "role": user["role"],
+                              "units": sorted(unidades_do_usuario(conn, user)), "by": user["_view_as_by_name"]}
+                             if em_visao_de_outro(user) else None)
                 self._set_headers(200)
                 self.wfile.write(
                     json_dumps(
@@ -30770,10 +30829,27 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
                                 "layout2027": layout2027_flag,
+                                "viewAs": visao,
                             },
                         }
                     )
                 )
+                return
+            if path == "/api/view-as":
+                real = self._current_user(real_only=True)
+                if not real:
+                    self._set_headers(401)
+                    self.wfile.write(json_dumps({"error": "Sessão expirada"}))
+                    return
+                with closing(get_connection()) as conn:
+                    perfil = get_access_profile_for_user(conn, real)
+                    if not perfil or not perfil.get("canManageUsers"):
+                        self._set_headers(403)
+                        self.wfile.write(json_dumps({"error": "Só a diretoria usa a visão de outra pessoa."}))
+                        return
+                    corpo = {"users": view_as_opcoes(conn, real)}
+                self._set_headers(200)
+                self.wfile.write(json_dumps(corpo))
                 return
             if path == "/api/options":
                 user = self._require_auth()
@@ -32672,6 +32748,42 @@ class AppHandler(BaseHTTPRequestHandler):
         try:
             parsed = urlparse(self.path)
             path = parsed.path
+            if path not in ("/api/login", "/api/logout", "/api/view-as"):
+                atual = self._current_user()
+                if atual and em_visao_de_outro(atual):
+                    self._set_headers(403)
+                    self.wfile.write(json_dumps({"error": "Você está vendo o CRM como outra pessoa: "
+                                                          "somente leitura. Volte para o seu acesso para gravar."}))
+                    return
+            if path == "/api/view-as":
+                real = self._current_user(real_only=True)
+                if not real:
+                    self._set_headers(401)
+                    self.wfile.write(json_dumps({"error": "Sessão expirada"}))
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    perfil = get_access_profile_for_user(conn, real)
+                    if not perfil or not perfil.get("canManageUsers"):
+                        self._set_headers(403)
+                        self.wfile.write(json_dumps({"error": "Só a diretoria usa a visão de outra pessoa."}))
+                        return
+                    alvo = payload.get("userId")
+                    if alvo:
+                        validos = {u["id"] for u in view_as_opcoes(conn, real)}
+                        if int(alvo) not in validos:
+                            self._set_headers(400)
+                            self.wfile.write(json_dumps({"error": "Pessoa inválida."}))
+                            return
+                    sessao = SimpleCookie(self.headers.get("Cookie")).get(SESSION_COOKIE)
+                    conn.execute("UPDATE sessions SET view_as_user_id = ? WHERE id = ? AND user_id = ?",
+                                 (int(alvo) if alvo else None, sessao.value if sessao else "", real["id"]))
+                    audit_log(conn, real["company_id"], real["id"], "ver_como" if alvo else "sair_ver_como",
+                              "users", str(alvo or ""), {})
+                    conn.commit()
+                self._set_headers(200)
+                self.wfile.write(json_dumps({"ok": True}))
+                return
             if path == "/api/login":
                 payload = self._read_json()
                 username = payload.get("username", "")
