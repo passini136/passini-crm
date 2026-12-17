@@ -23627,6 +23627,7 @@ function dashboardView() {
       ${helpEditorModal()}
       ${tourOverlay()}
       ${l27LiberacaoModal()}
+      ${l27AtalhosModal()}
       ${clientDrawerView()}
     </div>
   `;
@@ -26137,11 +26138,56 @@ function l27LiberacaoModal() {
 }
 
 /** Menu 2027. Nada sai do CRM: o que não é MEC nem rito vai para "Mais ferramentas". */
-function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
-  const tem = (id) => allowed.includes(id);
+// Palavras que a pessoa digitaria procurando a FUNÇÃO, não o nome da tela.
+const L27_PALAVRAS = {
+  "crm-agenda": "missão do dia fila contatos ligar ligação rito diário largada placar de ontem meu dia",
+  "crm-tarefas": "tarefas retorno retornos follow-up pendências agendar agendamento",
+  "crm-cotacoes": "cotação cotações orçamento desfecho perdida motivo whatsapp",
+  "crm-clientes": "carteira clientes cliente sem compra parado inativo positivados ficha buscar peça",
+  "contatos": "histórico contatos registrados ligações produtividade",
+  "prospeccao": "prospecção oficinas novas leads cnpj cliente novo",
+  "visitas": "visita visitas roteiro rota campo",
+  "sem-vendedor": "sem vendedor distribuir clientes órfãos pj recorrentes",
+  "biblioteca": "biblioteca scripts abordagem objeções mensagens garantia material",
+  "meu-placar": "meu placar pontos premiação prêmio",
+  "placar-equipe": "placar premiação apuração pontos equipe",
+  "novidades": "novidades lançamentos estreia peças novas marcas novas",
+  "reunioes": "reunião reuniões ata treinamento ciência presença semanal",
+  "feedback": "feedback pdi avaliação desenvolvimento mensal",
+  "crm-pesquisa": "pesquisa 2027 frotas prioridades enxoval",
+  "atividade": "atividade acessos quem entrou fichas abertas uso",
+  "executivo": "meta venda vendas faturamento projeção devolução mix ticket números kpi resultado",
+  "vendedores": "ranking vendedores score desempenho comparar vendedor",
+  "resultados": "painel de resultados fato causa ação fca plano",
+  "unidades": "unidades comparativo filiais loja",
+  "marcas": "marcas ranking fornecedor",
+  "devolucoes": "devolução devoluções garantia retorno de peça",
+  "clientes": "base de clientes ativos inativos",
+  "cidades": "cidades cobertura geográfica mapa região",
+  "descontos": "desconto descontos política de preço",
+  "calendario": "calendário feriados dias úteis",
+  "crm-reforco": "reforço produto do dia campanha marketing oferta",
+  "diretoria": "diretoria meta do ano sócios",
+  "importacoes": "importar importação arquivos planilha",
+  "metas-vendedor": "metas mix margem ligações meta do vendedor",
+  "administracao": "administração pendências cadastros",
+  "configuracoes": "configurações parâmetros",
+  "acessos": "usuários perfis senha acesso login",
+};
+
+// Grupos do "Mais ferramentas", por intenção de uso.
+const L27_GRUPOS_MAIS = [
+  ["Vendas e clientes", ["crm-agenda", "crm-tarefas", "crm-cotacoes", "crm-clientes", "contatos", "prospeccao", "visitas", "sem-vendedor", "crm-reforco"]],
+  ["Resultados e análises", ["diretoria", "executivo", "resultados", "vendedores", "unidades", "marcas", "devolucoes", "clientes", "cidades", "descontos", "calendario"]],
+  ["Equipe e premiação", ["meu-placar", "placar-equipe", "reunioes", "feedback", "atividade", "crm-pesquisa"]],
+  ["Material de apoio", ["biblioteca", "novidades"]],
+];
+const L27_MAX_ATALHOS = 6;
+
+function l27GruposObrigatorios(tem) {
+  const reforco = state.reforco?.data;
   const mec = state.mec?.data?.today;
   const resumo = state.dashboard?.summary || {};
-  const reforco = state.reforco?.data;
   let grupos;
   if (l27ModoVendedor()) {
     grupos = [
@@ -26170,19 +26216,203 @@ function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
       ]],
       ["Equipe", [
         { id: "executivo", title: "Números da equipe", desc: "Meta, venda, projeção", icon: "📊" },
+        { id: "resultados", title: "Painel de Resultados", desc: "Fato, causa e ação", icon: "🎯" },
         { id: "crm-clientes", title: "Carteiras", desc: "Clientes sem compra", icon: "👥" },
         { id: "sem-vendedor", title: "Clientes sem vendedor", desc: "PJ e recorrentes", icon: "🔍" },
       ]],
     ];
   }
-  grupos = grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
-  const usadas = new Set(grupos.flatMap(([, abas]) => abas.map((a) => a.id)));
+  return grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
+}
+
+function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
+  const tem = (id) => allowed.includes(id);
+  const l = l27State();
+  l.catalogo = todasAsAbas.filter((a) => tem(a.id));
+  const grupos = l27GruposObrigatorios(tem);
+  const obrig = new Set(grupos.flatMap(([, abas]) => abas.map((a) => a.id)));
   const ops = new Set(userCanManageUsers() ? opsTabs.map((a) => a.id) : []);
-  const mais = todasAsAbas.filter((a) => tem(a.id) && !usadas.has(a.id) && !ops.has(a.id));
+  const porId = Object.fromEntries(l.catalogo.map((a) => [a.id, a]));
+  const pins = (state.user?.menuPins || []).filter((id) => porId[id] && !obrig.has(id) && !ops.has(id));
+  const fixadas = new Set(pins);
+  const mais = l.catalogo.filter((a) => !obrig.has(a.id) && !ops.has(a.id) && !fixadas.has(a.id));
+  l.buscaIndice = [...grupos.flatMap(([, abas]) => abas), ...l.catalogo.filter((a) => !obrig.has(a.id)),
+                   ...(userCanManageUsers() ? opsTabs : [])];
+  const recolhido = state.ui.sidebarCollapsed;
   return `
+    ${recolhido ? "" : l27BuscaHtml()}
     ${grupos.map(([t, abas]) => sidebarTabGroup(t, abas)).join("")}
-    ${sidebarSubGroup("Mais ferramentas", mais, "maisFerramentasOpen")}
+    ${recolhido ? sidebarTabGroup("", pins.map((id) => porId[id])) : `
+      <div class="nav-section">
+        <div class="nav-section-label l27-atalhos-cab">
+          <span>Meus atalhos</span>
+          ${state.user?.viewAs ? "" : `<button class="l27-mini" onclick="l27AbrirAtalhos()">${pins.length ? "editar" : "+ adicionar"}</button>`}
+        </div>
+        ${pins.length ? sidebarTabGroup("", pins.map((id) => porId[id]))
+          : `<div class="l27-vazio">Fixe aqui as telas que você mais usa.</div>`}
+      </div>`}
+    ${l27MaisHtml(mais)}
     ${userCanManageUsers() ? sidebarTabGroup("Operações", opsTabs) : ""}`;
+}
+
+function l27Agrupar(abas) {
+  const porId = Object.fromEntries(abas.map((a) => [a.id, a]));
+  const usados = new Set();
+  const saida = [];
+  for (const [titulo, ids] of L27_GRUPOS_MAIS) {
+    const lista = ids.filter((id) => porId[id] && !usados.has(id)).map((id) => { usados.add(id); return porId[id]; });
+    if (lista.length) saida.push([titulo, lista]);
+  }
+  const resto = abas.filter((a) => !usados.has(a.id));
+  if (resto.length) saida.push(["Outras", resto]);
+  return saida;
+}
+
+function l27MaisHtml(mais) {
+  if (!mais.length) return "";
+  if (state.ui.sidebarCollapsed) return sidebarSubGroup("Mais ferramentas", mais, "maisFerramentasOpen");
+  const aberto = state.ui.maisFerramentasOpen || mais.some((t) => t.id === state.activeTab);
+  return `
+    <button class="sidebar-subtoggle" onclick="state.ui.maisFerramentasOpen=!state.ui.maisFerramentasOpen;requestRender()">
+      <span>${aberto ? "▾" : "▸"} Mais ferramentas</span>
+      <span class="text-small" style="color:var(--muted)">${mais.length}</span>
+    </button>
+    ${aberto ? l27Agrupar(mais).map(([t, abas]) => `<div class="l27-mais-grupo">${sidebarTabGroup(t, abas)}</div>`).join("") : ""}`;
+}
+
+// ─── Buscador do menu ────────────────────────────────────────────────────────
+function l27Normaliza(t) {
+  return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function l27BuscaResultados() {
+  const l = l27State();
+  const termos = l27Normaliza(l.busca).split(/\s+/).filter(Boolean);
+  if (!termos.length) return [];
+  const vistos = new Set();
+  const achados = [];
+  for (const a of l.buscaIndice || []) {
+    if (vistos.has(a.id)) continue;
+    vistos.add(a.id);
+    const nome = l27Normaliza(`${a.title} ${a.desc || ""}`);
+    const texto = `${nome} ${l27Normaliza(L27_PALAVRAS[a.id] || "")}`;
+    if (termos.every((t) => texto.includes(t))) {
+      achados.push({ a, peso: termos.every((t) => nome.includes(t)) ? 0 : 1 });
+    }
+  }
+  return achados.sort((x, y) => x.peso - y.peso).map((x) => x.a).slice(0, 8);
+}
+
+function l27BuscaResHtml() {
+  const l = l27State();
+  if (!String(l.busca || "").trim()) return "";
+  const res = l27BuscaResultados();
+  if (!res.length) return `<div class="l27-busca-vazio">Nada encontrado. Tente outra palavra, como “meta”, “ata” ou “garantia”.</div>`;
+  return res.map((a) => `
+    <button class="l27-busca-item" onclick="l27IrBusca('${a.id}')">
+      <span>${a.icon || ""}</span><span><b>${escapeHtml(a.title)}</b><small>${escapeHtml(a.desc || "")}</small></span>
+    </button>`).join("");
+}
+
+function l27BuscaHtml() {
+  const l = l27State();
+  return `
+    <div class="l27-busca">
+      <input id="l27-busca" type="search" autocomplete="off" placeholder="🔎 Buscar no menu…" aria-label="Buscar no menu"
+        value="${escapeHtml(l.busca || "")}" oninput="l27Buscar(this.value)"
+        onkeydown="if(event.key==='Enter'){const r=l27BuscaResultados();if(r[0])l27IrBusca(r[0].id)}if(event.key==='Escape'){l27Buscar('');this.value=''}">
+      <div id="l27-busca-res" class="l27-busca-res">${l27BuscaResHtml()}</div>
+    </div>`;
+}
+
+function l27Buscar(valor) {
+  l27State().busca = valor;
+  const el = document.getElementById("l27-busca-res");
+  if (el) el.innerHTML = l27BuscaResHtml();
+}
+
+function l27IrBusca(id) {
+  l27State().busca = "";
+  switchTab(id);
+}
+
+// ─── Meus atalhos ────────────────────────────────────────────────────────────
+function l27AbrirAtalhos() {
+  const l = l27State();
+  l.atalhosRascunho = [...(state.user?.menuPins || [])];
+  l.atalhosOpen = true;
+  l.atalhosErro = "";
+  requestRender();
+}
+
+function l27MarcarAtalho(id, marcado, caixa) {
+  // Sem redesenhar: a lista é longa e o redesenho voltaria a rolagem ao topo.
+  const l = l27State();
+  const r = l.atalhosRascunho || [];
+  const aviso = document.getElementById("l27-atalhos-aviso");
+  if (marcado && !r.includes(id)) {
+    if (r.length >= L27_MAX_ATALHOS) {
+      if (caixa) caixa.checked = false;
+      if (aviso) aviso.textContent = `No máximo ${L27_MAX_ATALHOS} atalhos. Desmarque um para trocar.`;
+      return;
+    }
+    r.push(id);
+    l.atalhosRascunho = r;
+  }
+  if (!marcado) l.atalhosRascunho = r.filter((x) => x !== id);
+  if (aviso) aviso.textContent = "";
+  const cont = document.getElementById("l27-atalhos-cont");
+  if (cont) cont.textContent = `${l.atalhosRascunho.length} de ${L27_MAX_ATALHOS}`;
+}
+
+async function l27SalvarAtalhos() {
+  const l = l27State();
+  l.salvandoAtalhos = true;
+  requestRender();
+  try {
+    const d = await api("/api/menu-pins", { method: "POST", body: JSON.stringify({ pins: l.atalhosRascunho || [] }) });
+    state.user.menuPins = d.pins || [];
+    l.atalhosOpen = false;
+  } catch (e) {
+    l.atalhosErro = e.message;
+  } finally {
+    l.salvandoAtalhos = false;
+  }
+  requestRender();
+}
+
+function l27AtalhosModal() {
+  const l = state.l27;
+  if (!l?.atalhosOpen) return "";
+  const allowed = allowedTabsForUser(state.user);
+  const tem = (id) => allowed.includes(id);
+  const obrig = new Set(l27GruposObrigatorios(tem).flatMap(([, abas]) => abas.map((a) => a.id)));
+  const opcoes = (l.catalogo || []).filter((a) => !obrig.has(a.id));
+  const marcados = new Set(l.atalhosRascunho || []);
+  return `
+    <div class="client-drawer-overlay open modal-dim" style="z-index:150">
+      <div class="panel modal-panel" data-keep-scroll="l27-atalhos" style="max-width:560px;margin:8vh auto;padding:24px 24px 0;max-height:84vh;overflow-y:auto">
+        <h3 style="margin:0">Meus atalhos</h3>
+        <div class="text-small" style="margin-top:6px;line-height:1.5">Escolha até ${L27_MAX_ATALHOS} telas para ficarem no seu menu principal.
+          Os grupos do MEC e dos Ritos são fixos e não mudam.</div>
+        ${l.atalhosErro ? `<div class="message error" style="margin-top:10px">${escapeHtml(l.atalhosErro)}</div>` : ""}
+        <div id="l27-atalhos-aviso" class="l27-atalhos-aviso" role="status" aria-live="polite"></div>
+        ${l27Agrupar(opcoes).map(([t, abas]) => `
+          <div class="l27-atalho-grupo">${escapeHtml(t)}</div>
+          ${abas.map((a) => `
+            <label class="l27-atalho-op">
+              <input type="checkbox" ${marcados.has(a.id) ? "checked" : ""} onchange="l27MarcarAtalho('${a.id}', this.checked, this)">
+              <span>${a.icon || ""} <b>${escapeHtml(a.title)}</b> <small>${escapeHtml(a.desc || "")}</small></span>
+            </label>`).join("")}`).join("")}
+        <div class="actions l27-atalhos-rodape">
+          <span id="l27-atalhos-cont" class="text-small">${marcados.size} de ${L27_MAX_ATALHOS}</span>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-secondary" onclick="state.l27.atalhosOpen=false;requestRender()">Cancelar</button>
+            <button class="btn btn-primary" ${l.salvandoAtalhos ? "disabled" : ""} onclick="l27SalvarAtalhos()">${l.salvandoAtalhos ? "Salvando…" : "Salvar"}</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
 }
 
 /** Número do Meu Dia que vira atalho para a tela que já existe. */

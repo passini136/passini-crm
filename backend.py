@@ -1287,6 +1287,12 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_crm_reforco_unit
             ON crm_reforco(company_id, unit_name, valid_from, valid_to);
+        -- Atalhos que cada pessoa fixou no menu principal (layout 2027).
+        CREATE TABLE IF NOT EXISTS user_menu_prefs (
+            user_id INTEGER PRIMARY KEY,
+            pins_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS crm_reforco_views (
             reforco_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL,
@@ -30384,6 +30390,34 @@ def garantir_coluna_view_as(conn: sqlite3.Connection) -> None:
     _VIEW_AS_COLUNA_OK = True
 
 
+MENU_MAX_ATALHOS = 6
+
+
+def menu_atalhos(conn: sqlite3.Connection, user: Any) -> list[str]:
+    try:
+        r = conn.execute("SELECT pins_json FROM user_menu_prefs WHERE user_id = ?", (user["id"],)).fetchone()
+        return [str(x) for x in json.loads(r["pins_json"] or "[]")] if r else []
+    except (sqlite3.Error, ValueError):
+        return []
+
+
+def salvar_menu_atalhos(conn: sqlite3.Connection, user: Any, pins: Any) -> tuple[int, dict[str, Any]]:
+    if not isinstance(pins, list):
+        return 400, {"error": "Lista inválida."}
+    limpos: list[str] = []
+    for p in pins:
+        t = normalize_whitespace(str(p or ""))[:40]
+        if t and re.fullmatch(r"[a-z0-9-]+", t) and t not in limpos:
+            limpos.append(t)
+    if len(limpos) > MENU_MAX_ATALHOS:
+        return 400, {"error": f"No máximo {MENU_MAX_ATALHOS} atalhos."}
+    conn.execute("INSERT INTO user_menu_prefs (user_id, pins_json, updated_at) VALUES (?, ?, ?) "
+                 "ON CONFLICT(user_id) DO UPDATE SET pins_json = excluded.pins_json, updated_at = excluded.updated_at",
+                 (user["id"], json.dumps(limpos), now_iso()))
+    conn.commit()
+    return 200, {"pins": limpos}
+
+
 def view_as_opcoes(conn: sqlite3.Connection, real: Any) -> list[dict[str, Any]]:
     linhas = []
     for u in conn.execute("SELECT * FROM users WHERE company_id = ? AND is_active = 1 AND id <> ? "
@@ -30812,6 +30846,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     visao = ({"name": user["full_name"] or user["username"], "role": user["role"],
                               "units": sorted(unidades_do_usuario(conn, user)), "by": user["_view_as_by_name"]}
                              if em_visao_de_outro(user) else None)
+                    atalhos = menu_atalhos(conn, user)
                 self._set_headers(200)
                 self.wfile.write(
                     json_dumps(
@@ -30830,6 +30865,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
                                 "layout2027": layout2027_flag,
                                 "viewAs": visao,
+                                "menuPins": atalhos,
                             },
                         }
                     )
@@ -32755,6 +32791,16 @@ class AppHandler(BaseHTTPRequestHandler):
                     self.wfile.write(json_dumps({"error": "Você está vendo o CRM como outra pessoa: "
                                                           "somente leitura. Volte para o seu acesso para gravar."}))
                     return
+            if path == "/api/menu-pins":
+                user = self._require_auth()
+                if not user:
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    codigo, corpo = salvar_menu_atalhos(conn, user, payload.get("pins"))
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
             if path == "/api/view-as":
                 real = self._current_user(real_only=True)
                 if not real:
@@ -32815,6 +32861,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     conn.commit()
                     profile = get_access_profile_for_user(conn, user)
                     layout2027_flag = layout2027_liberado(conn, user)
+                    atalhos = menu_atalhos(conn, user)
                 headers = {"Set-Cookie": f"{SESSION_COOKIE}={session_id}; HttpOnly; Path=/; SameSite=Lax"}
                 self._set_headers(200, extra_headers=headers)
                 self.wfile.write(
@@ -32832,6 +32879,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
                                 "layout2027": layout2027_flag,
+                                "menuPins": atalhos,
                             },
                         }
                     )
