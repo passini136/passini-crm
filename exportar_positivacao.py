@@ -11,8 +11,10 @@ Gera /tmp/positivacao_vendedores_2026.xlsx com duas abas:
      (dezembro é parcial, até o último dia importado).
 
 Definições (as mesmas do CRM):
-  - Carteira: clientes com o vendedor como vendedor interno no cadastro.
-  - Positivados da carteira: clientes da carteira com faturamento no mês.
+  - Carteira: clientes com o vendedor como vendedor interno no cadastro ATUAL
+    (o CRM não guarda a carteira de meses passados).
+  - Positivados da carteira: clientes da carteira com faturamento no mês,
+    pelo consolidado por cliente (código do cliente) daquele mês.
     É o número da premiação (mínimo de 51).
   - Clientes faturados: clientes únicos que o vendedor faturou no mês, de
     carteira ou não (inclui balcão e apoio).
@@ -50,37 +52,64 @@ cid = conn.execute("SELECT id FROM companies LIMIT 1").fetchone()["id"]
 competencias = set(backend.query_competences(conn, cid))
 
 
+# Clientes que compraram em cada mês, pelo consolidado por cliente do Alfa
+# (crm_client_summary, chave client_code). A carteira do CRM NÃO serve aqui:
+# ela sempre mede "comprou no mês" no mês mais recente importado, qualquer que
+# seja o mês pedido — por isso a primeira versão repetia o mesmo número.
+compraram: dict[str, set[str]] = {}
+for r in conn.execute(
+        "SELECT competence, client_code, SUM(net_value) AS v FROM crm_client_summary "
+        "WHERE company_id = ? AND competence LIKE ? GROUP BY competence, client_code",
+        (cid, f"{ANO}-%")).fetchall():
+    if float(r["v"] or 0) > 0:
+        compraram.setdefault(r["competence"], set()).add(backend.normalize_client_key(r["client_code"]))
+print("Meses com consolidado por cliente:", ", ".join(sorted(compraram)) or "nenhum")
+
+_carteira_cache: dict[str, tuple[set[str], dict[str, int]]] = {}
+
+
+def carteira_do_vendedor(nome: str) -> tuple[set[str], dict[str, int]]:
+    """Códigos da carteira (vendedor interno no cadastro, todas as grafias) e
+    a situação de hoje (ativo / pré-inativo / inativo)."""
+    chave = backend.person_key(nome)
+    if chave in _carteira_cache:
+        return _carteira_cache[chave]
+    cond, params = backend.seller_filter_sql(
+        conn, cid, nome, "UPPER(TRIM(COALESCE(internal_seller_name, '')))", maiusculas=True)
+    codigos = {backend.normalize_client_key(r["client_code"]) for r in conn.execute(
+        f"SELECT client_code FROM crm_client_profiles WHERE company_id = ? AND {cond}",
+        (cid, *params)).fetchall() if r["client_code"]}
+    status = {"ATIVO": 0, "PRE_INATIVO": 0, "INATIVO": 0}
+    f2 = backend.build_filters_from_query({})
+    f2["seller_name"] = nome
+    try:
+        for c in backend.list_crm_clients(conn, cid, f2, attach_context=False):
+            cod = backend.normalize_upper(c.get("statusCode"))
+            if cod in status:
+                status[cod] += 1
+    except Exception as erro:  # noqa: BLE001
+        print(f"  [aviso] situação da carteira de {nome}: {erro}")
+    _carteira_cache[chave] = (codigos, status)
+    return codigos, status
+
+
 def numeros_do_mes(comp: str) -> list[dict]:
     filtros = backend.build_filters_from_query({})
     filtros["competence_start"] = comp
     filtros["competence_end"] = comp
     dados = backend.get_dashboard_data_cached(conn, cid, filtros)
+    no_mes = compraram.get(comp, set())
     linhas = []
     for r in dados.get("sellerRanking", []):
         nome = r.get("sellerName") or ""
         if not nome:
             continue
-        f2 = backend.build_filters_from_query({})
-        f2["competence_start"] = comp
-        f2["competence_end"] = comp
-        f2["seller_name"] = nome
-        status = {"ATIVO": 0, "PRE_INATIVO": 0, "INATIVO": 0}
-        carteira = positivados = 0
-        try:
-            for c in backend.list_crm_clients(conn, cid, f2, attach_context=False):
-                carteira += 1
-                cod = backend.normalize_upper(c.get("statusCode"))
-                if cod in status:
-                    status[cod] += 1
-                if float(c.get("currentRevenue") or 0) > 0:
-                    positivados += 1
-        except Exception as erro:  # noqa: BLE001
-            print(f"  [aviso] carteira de {nome} em {comp}: {erro}")
+        codigos, status = carteira_do_vendedor(nome)
         linhas.append({
             "vendedor": nome,
             "unidade": backend.normalize_unit(r.get("baseUnit")) or "",
-            "carteira": carteira,
-            "positivados": positivados,
+            "carteira": len(codigos),
+            "positivados": len(codigos & no_mes),
             "faturados": int(r.get("distinctClients") or 0),
             "ativos": status["ATIVO"],
             "pre": status["PRE_INATIVO"],
@@ -132,11 +161,12 @@ for p in sorted(pessoas.values(), key=lambda x: (x["unidade"], x["nome"])):
     ws.append([p["nome"], p["unidade"]] + [p["m"].get(m, "") for m in meses])
 larguras(ws, [38, 14] + [8] * len(meses))
 ws.append([])
-ws.append(["Positivados = clientes da carteira do vendedor com faturamento no mês. * dezembro parcial."])
+ws.append(["Positivados = clientes da carteira ATUAL do vendedor com faturamento no mês (consolidado por cliente). * dezembro parcial."])
+ws.append(["Mês em branco ou zerado para todos = consolidado por cliente daquele mês não importado."])
 
 ws2 = wb.create_sheet("Detalhe jun-dez")
 cabecalho(ws2, ["Vendedor", "Unidade", "Mês", "Clientes na carteira", "Positivados da carteira",
-                "% positivação", "Clientes faturados (únicos)", "Ativos", "Pré-inativos", "Inativos",
+                "% positivação", "Clientes faturados (únicos)", "Ativos (hoje)", "Pré-inativos (hoje)", "Inativos (hoje)",
                 "Faturamento líquido (R$)"])
 for m in MESES_DETALHE:
     if m not in por_mes:
