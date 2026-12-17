@@ -2482,3 +2482,11 @@ tbody tr:hover {
 .l27-atalhos-aviso { color: var(--bad); font-size: 13px; font-weight: 600; min-height: 4px; margin-top: 6px; }
 .l27-add-atalho { width: 100%; margin: 4px 0 8px; padding: 9px 10px; border: 1px dashed var(--accent); border-radius: 10px; background: #f2f8fb; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-align: left; }
 .l27-add-atalho:hover { background: var(--accent-soft); }
+/* Ações de Marketing */
+.mkt-acao { border: 1px solid var(--line); border-left: 5px solid #999; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+.mkt-acao-cab { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.mkt-acao-cab select { padding: 6px 8px; border: 2px solid; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 700; }
+.mkt-desc { font-size: 13.5px; color: var(--text); }
+.mkt-res { font-size: 13px; background: var(--panel-soft); border-radius: 8px; padding: 6px 10px; }
+.mkt-rodape { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.l27-campo textarea { font: inherit; font-size: 14px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); resize: vertical; }

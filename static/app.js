@@ -665,6 +665,7 @@ function confirmacaoFechamentoModal() {
 function defaultTabForUser(user) {
   const allowed = allowedTabsForUser(user);
   if (layout2027Ativo() && allowed.includes("crm-agenda")) return "crm-agenda";
+  if (allowed.includes("mkt-acoes") && !allowed.includes("crm-agenda")) return "mkt-acoes";
   // Primeira aba disponível seguindo a preferência natural de cada perfil
   const preference = user?.dataScope === "proprio"
     ? ["crm-agenda", "meu-placar", "crm-clientes", "executivo"]
@@ -6350,6 +6351,10 @@ async function refreshCurrentTab() {
   }
   if (tab === "crm-cotacoes") {
     promises.push(cotLoad());
+  }
+  if (tab === "mkt-acoes") {
+    if (state.mkt) state.mkt.data = null;
+    promises.push(mktLoad());
   }
   if (tab === "crm-reforco" || (tab === "crm-agenda" && layout2027Ativo())) {
     if (state.reforco) state.reforco.data = null;
@@ -12247,7 +12252,8 @@ async function darCiencia() {
 
 function meetingKindChip(kind) {
   const cfg = { REUNIAO: { icon: "🗓️", label: "Reunião", bg: "#e8f0fe", fg: "#1a5276" },
-                TREINAMENTO: { icon: "🎓", label: "Treinamento", bg: "#e6f4ea", fg: "#1e8e3e" } }[kind]
+                TREINAMENTO: { icon: "🎓", label: "Treinamento", bg: "#e6f4ea", fg: "#1e8e3e" },
+                MARKETING: { icon: "📣", label: "Reunião de Marketing", bg: "#fdf0e1", fg: "#9a5b0e" } }[kind]
              || { icon: "📄", label: kind, bg: "#f1f3f4", fg: "#5f6368" };
   return `<span class="status-tag" style="background:${cfg.bg};color:${cfg.fg}">${cfg.icon} ${cfg.label}</span>`;
 }
@@ -12338,7 +12344,8 @@ function reunioesView() {
           ${temFiltro ? `<button class="btn btn-ghost btn-sm" onclick="clearMeetingFilters()">Limpar</button>` : ""}
           ${podeGerir ? `
             <button class="btn btn-primary btn-sm" onclick="novaAtaModal('REUNIAO')">🗓️ Nova reunião</button>
-            <button class="btn btn-primary btn-sm" onclick="novaAtaModal('TREINAMENTO')">🎓 Novo treinamento</button>` : ""}
+            <button class="btn btn-primary btn-sm" onclick="novaAtaModal('TREINAMENTO')">🎓 Novo treinamento</button>
+            ${allowedTabsForUser(state.user).includes("mkt-acoes") ? `<button class="btn btn-primary btn-sm" onclick="novaAtaModal('MARKETING')">📣 Reunião de Marketing</button>` : ""}` : ""}
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${(state.meetings.kinds || []).map((k) => `
@@ -12395,7 +12402,7 @@ function ataEditorModal() {
            onclick="event.stopPropagation()">
         <div class="section-title">
           <div>
-            <h3>${e.id ? "Editar" : "Nova"} ${e.kind === "TREINAMENTO" ? "ata de treinamento" : "ata de reunião"}</h3>
+            <h3>${e.id ? "Editar" : "Nova"} ${e.kind === "TREINAMENTO" ? "ata de treinamento" : (e.kind === "MARKETING" ? "ata da reunião de Marketing" : "ata de reunião")}</h3>
             <div class="text-small">${e.status === "PUBLICADA"
               ? "Publicada — editar não apaga as ciências já dadas."
               : "Rascunho. A equipe só é notificada quando você publicar."}</div>
@@ -23029,6 +23036,7 @@ function topbarTitle() {
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
     "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
+    "mkt-acoes":      { title: "Ações de Marketing",      description: "Reunião mensal do Marketing com cada gerente e as ações da unidade, com evidência e resultado." },
     "crm-reforco":    { title: "Reforço do dia",          description: "Produtos e campanha que a equipe oferece hoje em todo contato." },
   };
   return map[state.activeTab] || { title: "Dashboard", description: "Visão geral." };
@@ -23422,6 +23430,7 @@ function dashboardView() {
       badge: state.meetings?.pendingCount || 0 },
     { id: "feedback", title: "Feedback",  desc: "Avaliação e PDI",      icon: "🎯",
       badge: state.feedback?.pendingCount || 0 },
+    { id: "mkt-acoes", title: "Ações de Marketing", desc: "Reunião mensal e ações", icon: "📣" },
     { id: "crm-pesquisa", title: "Pesquisa 2027", desc: "Prioridades de 2027", icon: "📋" },
     // O `allowed` abaixo já respeita o perfil; o escopo de QUEM aparece dentro
     // da tela (empresa, unidade ou só a própria pessoa) é decidido no backend.
@@ -23475,7 +23484,7 @@ function dashboardView() {
   // com o mês.
   const TELAS_SEM_COMPETENCIA = ["diretoria", "contatos", "reunioes", "visitas", "prospeccao",
                                  "administracao", "acessos", "importacoes",
-                                 "meu-placar", "placar-equipe", "metas-vendedor"];
+                                 "meu-placar", "placar-equipe", "metas-vendedor", "mkt-acoes", "crm-reforco"];
   // O vendedor não escolhe unidade nem vendedor (o escopo já força os dele),
   // mas precisa trocar de mês para acompanhar o próprio histórico.
   const sellerFilterBar = sellerRole && !isCrmTab ? `
@@ -23579,6 +23588,7 @@ function dashboardView() {
           ${state.activeTab === "crm-tarefas"   ? crmTasksView()       : ""}
           ${state.activeTab === "crm-cotacoes"  ? cotacoesView()       : ""}
           ${state.activeTab === "crm-reforco"   ? reforcoView()        : ""}
+          ${state.activeTab === "mkt-acoes"     ? mktView()            : ""}
           ${state.activeTab === "biblioteca"    ? bibliotecaView()     : ""}
           ${state.activeTab === "novidades"     ? novidadesView()      : ""}
           ${state.activeTab === "atividade"     ? atividadeView()      : ""}
@@ -26167,6 +26177,7 @@ const L27_PALAVRAS = {
   "descontos": "desconto descontos política de preço",
   "calendario": "calendário feriados dias úteis",
   "crm-reforco": "reforço produto do dia campanha marketing oferta",
+  "mkt-acoes": "marketing ações campanha reunião de marketing aline evidência resultado linha foco",
   "diretoria": "diretoria meta do ano sócios",
   "importacoes": "importar importação arquivos planilha",
   "metas-vendedor": "metas mix margem ligações meta do vendedor",
@@ -26179,7 +26190,7 @@ const L27_PALAVRAS = {
 const L27_GRUPOS_MAIS = [
   ["Vendas e clientes", ["crm-agenda", "crm-tarefas", "crm-cotacoes", "crm-clientes", "contatos", "prospeccao", "visitas", "sem-vendedor", "crm-reforco"]],
   ["Resultados e análises", ["diretoria", "executivo", "resultados", "vendedores", "unidades", "marcas", "devolucoes", "clientes", "cidades", "descontos", "calendario"]],
-  ["Equipe e premiação", ["meu-placar", "placar-equipe", "reunioes", "feedback", "atividade", "crm-pesquisa"]],
+  ["Equipe e premiação", ["mkt-acoes", "meu-placar", "placar-equipe", "reunioes", "feedback", "atividade", "crm-pesquisa"]],
   ["Material de apoio", ["biblioteca", "novidades"]],
 ];
 const L27_MAX_ATALHOS = 6;
@@ -26213,6 +26224,7 @@ function l27GruposObrigatorios(tem) {
           tag: reforco ? (reforco.current ? "publicado" : "pendente") : "" },
         { id: "reunioes", title: "Reunião semanal", desc: "30 min, ata no CRM", icon: "🗓️", badge: state.meetings?.pendingCount || 0 },
         { id: "feedback", title: "Feedback mensal", desc: "1ª semana do mês", icon: "🎯", badge: state.feedback?.pendingCount || 0 },
+        { id: "mkt-acoes", title: "Marketing da unidade", desc: "Reunião mensal e ações", icon: "📣" },
       ]],
       ["Equipe", [
         { id: "executivo", title: "Números da equipe", desc: "Meta, venda, projeção", icon: "📊" },
@@ -26736,6 +26748,11 @@ function reforcoView() {
 
         <div class="form-card">
           <h3 style="margin:0 0 10px">2 · Ação de marketing (se houver)</h3>
+          ${(d.mktActions || []).length ? `
+            <label class="l27-campo"><span>Ação de Marketing vigente da unidade</span>
+              <select onchange="reforcoUsarAcao(this.value)"><option value="">— escolher —</option>
+                ${d.mktActions.map((a) => `<option value="${a.id}">${escapeHtml(a.title)}${a.line ? ` · ${escapeHtml(a.line)}` : ""} (até ${escapeHtml(reforcoDataBr(a.endDate))})</option>`).join("")}
+              </select></label>` : ""}
           ${campo("Campanha", `<input value="${escapeHtml(f.campaign)}" maxlength="200" oninput="reforcoCampo('campaign', this.value)" placeholder="ex.: Semana da troca de óleo">`)}
           ${campo("Link ou material (opcional)", `<input value="${escapeHtml(f.campaignLink)}" maxlength="500" oninput="reforcoCampo('campaignLink', this.value)" placeholder="link do encarte ou post">`)}
         </div>
@@ -26781,4 +26798,257 @@ function reforcoView() {
         </div>
       </div>
     </div>`;
+}
+
+// ─── Ações de Marketing (2027) ───────────────────────────────────────────────
+// Reunião mensal do Marketing com cada gerente (ata no módulo Reuniões, tipo
+// Marketing) e as ações por unidade: status, evidência e o faturamento da
+// linha foco no período contra a média dos 90 dias anteriores.
+function mktState() {
+  if (!state.mkt) state.mkt = { data: null, carregando: false, erro: "", month: "", unit: "", form: null, salvando: false, aviso: "" };
+  return state.mkt;
+}
+
+async function mktLoad() {
+  const m = mktState();
+  if (m.carregando) return;
+  m.carregando = true;
+  try {
+    const q = new URLSearchParams();
+    if (m.month) q.set("month", m.month);
+    if (m.unit) q.set("unit", m.unit);
+    m.data = await api(`/api/crm/mkt?${q.toString()}`);
+    m.month = m.data.month;
+    m.erro = "";
+  } catch (e) {
+    m.erro = e.message;
+  } finally {
+    m.carregando = false;
+  }
+  requestRender();
+}
+
+const MKT_COR = { PLANEJADA: "#5f7282", EM_ANDAMENTO: "#c7831d", CONCLUIDA: "#2f9e7d", NAO_EXECUTADA: "#bf4e4e" };
+
+function mktStatusLabel(id) {
+  return (mktState().data?.statuses || []).find((x) => x.id === id)?.label || id;
+}
+
+function mktNovo(unit) {
+  const m = mktState();
+  const d = m.data;
+  const hoje = reforcoHojeISO();
+  const reuniao = (d?.meetings || []).find((r) => r.unit === (unit || d?.units?.[0]));
+  m.form = { id: null, unit: unit || (d?.units || [])[0] || "", meetingId: reuniao?.id || "", title: "", description: "",
+             line: "", channel: "", owner: "", startDate: hoje, endDate: hoje, status: "PLANEJADA",
+             evidenceUrl: "", resultNote: "" };
+  m.aviso = "";
+  requestRender();
+}
+
+function mktEditar(id) {
+  const m = mktState();
+  const a = (m.data?.actions || []).find((x) => x.id === id);
+  if (!a) return;
+  m.form = { ...a, meetingId: a.meetingId || "" };
+  m.aviso = "";
+  requestRender();
+}
+
+function mktCampo(campo, valor) {
+  const m = mktState();
+  if (m.form) m.form[campo] = valor;
+}
+
+async function mktSalvar() {
+  const m = mktState();
+  if (!m.form || m.salvando) return;
+  m.salvando = true;
+  m.aviso = "";
+  requestRender();
+  try {
+    await api("/api/crm/mkt/save", { method: "POST", body: JSON.stringify(m.form) });
+    m.form = null;
+    m.data = null;
+    await mktLoad();
+  } catch (e) {
+    m.aviso = e.message;
+  } finally {
+    m.salvando = false;
+  }
+  requestRender();
+}
+
+async function mktMudarStatus(id, status) {
+  const m = mktState();
+  try {
+    await api("/api/crm/mkt/status", { method: "POST", body: JSON.stringify({ id, status }) });
+    const a = (m.data?.actions || []).find((x) => x.id === id);
+    if (a) a.status = status;
+    m.data = null;
+    await mktLoad();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+async function mktExcluir(id) {
+  if (!confirm("Excluir esta ação? Se ela só não aconteceu, prefira marcar “Não executada” — fica a evidência.")) return;
+  try {
+    await api("/api/crm/mkt/delete", { method: "POST", body: JSON.stringify({ id }) });
+    mktState().data = null;
+    await mktLoad();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+function mktNovaReuniao(unit) {
+  switchTab("reunioes");
+  novaAtaModal("MARKETING");
+  if (unit && state.meetingEditor) state.meetingEditor.unitName = unit;
+  if (state.meetingEditor && !state.meetingEditor.title) {
+    const [a, mm] = (mktState().month || "").split("-");
+    state.meetingEditor.title = `Marketing ${unit || ""} — ${MONTH_ABBR?.[Number(mm) - 1] || mm}/${a || ""}`.trim();
+  }
+  requestRender();
+}
+
+function mktResultadoHtml(r) {
+  if (!r) return "";
+  const cor = r.deltaPct === null ? "var(--muted)" : (r.deltaPct >= 0 ? "#2f9e7d" : "#bf4e4e");
+  return `<div class="mkt-res">Faturamento da linha em ${r.days} dia${r.days === 1 ? "" : "s"}: <b>${currency(r.value)}</b>
+    · esperado pela média: ${currency(r.expected)}
+    ${r.deltaPct !== null ? `· <b style="color:${cor}">${r.deltaPct >= 0 ? "+" : ""}${number(r.deltaPct)}%</b>` : ""}</div>`;
+}
+
+function mktFormHtml() {
+  const m = mktState();
+  const f = m.form;
+  if (!f) return "";
+  const d = m.data || {};
+  const reunioes = (d.meetings || []).filter((r) => r.unit === f.unit);
+  const campo = (rotulo, html) => `<label class="l27-campo"><span>${rotulo}</span>${html}</label>`;
+  return `
+    <div class="client-drawer-overlay open modal-dim" style="z-index:150">
+      <div class="panel modal-panel" data-keep-scroll="mkt-form" style="max-width:640px;margin:6vh auto;padding:24px;max-height:88vh;overflow-y:auto">
+        <h3 style="margin:0 0 12px">${f.id ? "Editar ação" : "Nova ação de marketing"}</h3>
+        <div class="l27-datas">
+          ${campo("Unidade", `<select onchange="mktCampo('unit', this.value);requestRender()">
+            ${(d.units || []).map((u) => `<option ${u === f.unit ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}</select>`)}
+          ${campo("Reunião de origem", `<select onchange="mktCampo('meetingId', this.value)">
+            <option value="">— sem vínculo —</option>
+            ${reunioes.map((r) => `<option value="${r.id}" ${String(r.id) === String(f.meetingId) ? "selected" : ""}>${escapeHtml(reforcoDataBr(r.date))} · ${escapeHtml(r.title)}</option>`).join("")}</select>`)}
+        </div>
+        ${campo("Ação (o que vai ser feito)", `<input value="${escapeHtml(f.title)}" maxlength="160" oninput="mktCampo('title', this.value)" placeholder="ex.: Semana do freio — kit pastilha + disco para oficinas">`)}
+        ${campo("Detalhes (opcional)", `<textarea rows="3" oninput="mktCampo('description', this.value)" placeholder="público, oferta, material, como a equipe aborda">${escapeHtml(f.description)}</textarea>`)}
+        <div class="l27-datas">
+          ${campo("Linha foco (mede o faturamento)", `<input list="mkt-linhas" value="${escapeHtml(f.line)}" oninput="mktCampo('line', this.value)" placeholder="ex.: PASTILHA DE FREIO">
+            <datalist id="mkt-linhas">${(d.lines || []).map((l) => `<option value="${escapeHtml(l)}">`).join("")}</datalist>`)}
+          ${campo("Canal", `<select onchange="mktCampo('channel', this.value)"><option value="">—</option>
+            ${(d.channels || []).map((c) => `<option ${c === f.channel ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select>`)}
+        </div>
+        <div class="l27-datas">
+          ${campo("De", `<input type="date" value="${escapeHtml(f.startDate)}" onchange="mktCampo('startDate', this.value)">`)}
+          ${campo("Até", `<input type="date" value="${escapeHtml(f.endDate)}" onchange="mktCampo('endDate', this.value)">`)}
+          ${campo("Responsável", `<input value="${escapeHtml(f.owner)}" maxlength="80" oninput="mktCampo('owner', this.value)" placeholder="ex.: gerente da unidade">`)}
+        </div>
+        <div class="l27-datas">
+          ${campo("Status", `<select onchange="mktCampo('status', this.value)">
+            ${(d.statuses || []).map((x) => `<option value="${x.id}" ${x.id === f.status ? "selected" : ""}>${escapeHtml(x.label)}</option>`).join("")}</select>`)}
+          ${campo("Evidência (link de foto, post ou pasta)", `<input value="${escapeHtml(f.evidenceUrl)}" maxlength="500" oninput="mktCampo('evidenceUrl', this.value)" placeholder="https://…">`)}
+        </div>
+        ${campo("Resultado / observação", `<textarea rows="2" oninput="mktCampo('resultNote', this.value)" placeholder="o que funcionou, o que não funcionou">${escapeHtml(f.resultNote)}</textarea>`)}
+        <div class="text-small">Sem linha foco, a ação é acompanhada só por status e evidência.</div>
+        ${m.aviso ? `<div class="message error" style="margin-top:10px">${escapeHtml(m.aviso)}</div>` : ""}
+        <div class="actions" style="margin-top:14px;justify-content:flex-end">
+          <button class="btn btn-secondary" onclick="state.mkt.form=null;requestRender()">Cancelar</button>
+          <button class="btn btn-primary" ${m.salvando ? "disabled" : ""} onclick="mktSalvar()">${m.salvando ? "Salvando…" : "Salvar ação"}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function mktView() {
+  const m = mktState();
+  if (!m.data) {
+    if (!m.carregando && !m.erro) mktLoad();
+    return `<div class="loader panel">${m.erro ? escapeHtml(m.erro) : "Carregando ações de marketing…"}</div>`;
+  }
+  const d = m.data;
+  const porUnidade = {};
+  for (const a of d.actions || []) (porUnidade[a.unit] = porUnidade[a.unit] || []).push(a);
+  return `
+    <div class="stack">
+      <div class="form-card" style="padding:12px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:12px;font-weight:700;color:var(--muted)">MÊS</span>
+        <input type="month" value="${escapeHtml(d.month)}" onchange="state.mkt.month=this.value;state.mkt.data=null;mktLoad()">
+        ${(d.units || []).length > 1 ? `
+          <span style="font-size:12px;font-weight:700;color:var(--muted);margin-left:8px">UNIDADE</span>
+          <select onchange="state.mkt.unit=this.value;state.mkt.data=null;mktLoad()">
+            <option value="">Todas</option>
+            ${d.units.map((u) => `<option ${u === d.unit ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+          </select>` : ""}
+        <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="mktNovo('${jsAttr(d.unit || "")}')">+ Nova ação</button>
+      </div>
+
+      <div class="table-card">
+        <div class="section-title"><div><h3>Acompanhamento do mês</h3>
+          <div class="text-small">Reunião de Marketing com o gerente e as ações de cada unidade.</div></div></div>
+        <div class="table-wrap"><table class="mec-tabela">
+          <thead><tr><th>Unidade</th><th>Reunião de Marketing</th><th>Ações</th><th>Concluídas</th><th></th></tr></thead>
+          <tbody>${d.panel.map((p) => `
+            <tr>
+              <td><b>${escapeHtml(p.unit)}</b></td>
+              <td>${p.meeting
+                ? `${p.meeting.status === "PUBLICADA" ? "✅" : "📝"} ${escapeHtml(reforcoDataBr(p.meeting.date))}
+                   <span class="text-small">${p.meeting.status === "PUBLICADA" ? `· ciência ${p.meeting.acks} de ${p.meeting.participants}` : "· rascunho, falta publicar"}</span>`
+                : `<span style="color:var(--bad);font-weight:700">⚠ pendente</span>
+                   <button class="l27-link" onclick="mktNovaReuniao('${jsAttr(p.unit)}')">registrar ata</button>`}</td>
+              <td>${p.total ? `${p.total} <span class="text-small">(${p.counts.PLANEJADA} planejada · ${p.counts.EM_ANDAMENTO} em andamento)</span>` : `<span class="text-small">nenhuma</span>`}</td>
+              <td>${p.counts.CONCLUIDA}${p.counts.NAO_EXECUTADA ? ` <span class="text-small" style="color:var(--bad)">· ${p.counts.NAO_EXECUTADA} não executada</span>` : ""}</td>
+              <td><button class="btn btn-ghost btn-sm" onclick="mktNovo('${jsAttr(p.unit)}')">+ ação</button></td>
+            </tr>`).join("")}</tbody>
+        </table></div>
+      </div>
+
+      ${Object.keys(porUnidade).length ? Object.entries(porUnidade).map(([u, lista]) => `
+        <div class="table-card">
+          <div class="section-title"><div><h3>${escapeHtml(u)}</h3></div></div>
+          <div class="stack" style="gap:10px">
+            ${lista.map((a) => `
+              <div class="mkt-acao" style="border-left-color:${MKT_COR[a.status] || "#999"}">
+                <div class="mkt-acao-cab">
+                  <div><b>${escapeHtml(a.title)}</b>
+                    <div class="text-small">${escapeHtml(reforcoDataBr(a.startDate))} a ${escapeHtml(reforcoDataBr(a.endDate))}
+                      ${a.line ? ` · linha ${escapeHtml(a.line)}` : ""}${a.channel ? ` · ${escapeHtml(a.channel)}` : ""}${a.owner ? ` · resp. ${escapeHtml(a.owner)}` : ""}</div></div>
+                  <select aria-label="Status da ação" onchange="mktMudarStatus(${a.id}, this.value)" style="border-color:${MKT_COR[a.status] || "#999"}">
+                    ${(d.statuses || []).map((x) => `<option value="${x.id}" ${x.id === a.status ? "selected" : ""}>${escapeHtml(x.label)}</option>`).join("")}
+                  </select>
+                </div>
+                ${a.description ? `<div class="mkt-desc">${escapeHtml(a.description)}</div>` : ""}
+                ${mktResultadoHtml(a.result)}
+                ${a.resultNote ? `<div class="mkt-desc"><b>Resultado:</b> ${escapeHtml(a.resultNote)}</div>` : ""}
+                <div class="mkt-rodape">
+                  ${a.evidenceUrl ? `<a href="${escapeHtml(a.evidenceUrl)}" target="_blank" rel="noopener">📎 evidência</a>` : `<span class="text-small" style="color:var(--warn)">sem evidência</span>`}
+                  <span class="text-small">atualizado por ${escapeHtml(a.updatedBy || a.createdBy)} · ${escapeHtml(a.updatedAt)}</span>
+                  <span style="margin-left:auto;display:flex;gap:4px">
+                    <button class="btn btn-ghost btn-sm" onclick="mktEditar(${a.id})">editar</button>
+                    <button class="btn btn-ghost btn-sm" onclick="mktExcluir(${a.id})">excluir</button>
+                  </span>
+                </div>
+              </div>`).join("")}
+          </div>
+        </div>`).join("") : `<div class="message">Nenhuma ação neste mês. Depois da reunião com o gerente, cadastre as ações em “+ Nova ação”.</div>`}
+    </div>
+    ${mktFormHtml()}`;
+}
+
+// No Reforço do dia, o gerente puxa a ação de marketing vigente da unidade.
+function reforcoUsarAcao(id) {
+  const r = reforcoState();
+  const a = (r.data?.mktActions || []).find((x) => String(x.id) === String(id));
+  if (!a || !r.form) return;
+  r.form.campaign = a.title;
+  requestRender();
 }

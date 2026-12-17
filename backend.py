@@ -287,6 +287,7 @@ ACCESS_MODULES: list[dict[str, str]] = [
     {"id": "biblioteca",     "label": "Biblioteca de Vendas","group": "Equipe"},
     {"id": "novidades",      "label": "Novidades",          "group": "Equipe"},
     {"id": "reunioes",       "label": "Reuniões e Treinamentos","group": "Equipe"},
+    {"id": "mkt-acoes",      "label": "Ações de Marketing", "group": "Equipe"},
     {"id": "feedback",       "label": "Feedback e PDI",      "group": "Equipe"},
     {"id": "crm-pesquisa",   "label": "Pesquisa 2027",      "group": "Equipe"},
     {"id": "atividade",      "label": "Atividade no CRM",    "group": "Equipe"},
@@ -347,8 +348,20 @@ DEFAULT_ACCESS_PROFILES: list[dict[str, Any]] = [
             "crm-agenda", "crm-clientes", "crm-tarefas", "crm-cotacoes", "crm-interacao", "placar-equipe", "biblioteca", "novidades", "sem-vendedor",
             "visitas", "prospeccao", "contatos", "reunioes", "feedback", "crm-pesquisa", "atividade",
             "resultados", "executivo", "vendedores", "unidades", "marcas", "devolucoes", "clientes", "cidades", "descontos", "calendario",
+            "mkt-acoes",
         ],
         "data_scope": "unidade_consolidado",
+        "can_manage_users": 0,
+    },
+    {
+        # Marketing (2027): reunião mensal com cada gerente e as ações por
+        # unidade. Vê todas as unidades, registra atas e ações; não mexe em
+        # carteira, metas nem usuários.
+        "name": "Marketing",
+        "description": "Reuniões mensais com os gerentes e ações de marketing por unidade.",
+        "modules": ["mkt-acoes", "reunioes", "executivo", "resultados", "unidades", "marcas",
+                    "novidades", "biblioteca", "calendario"],
+        "data_scope": "todos",
         "can_manage_users": 0,
     },
     {
@@ -1287,6 +1300,32 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_crm_reforco_unit
             ON crm_reforco(company_id, unit_name, valid_from, valid_to);
+        -- Ações de Marketing (2027): definidas na reunião mensal do Marketing
+        -- com cada gerente; acompanhadas por status, evidência e faturamento
+        -- da linha foco no período.
+        CREATE TABLE IF NOT EXISTS mkt_actions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            company_id INTEGER NOT NULL,
+            unit_name TEXT NOT NULL,
+            meeting_id INTEGER,
+            title TEXT NOT NULL,
+            description TEXT,
+            product_line TEXT,
+            channel TEXT,
+            owner_name TEXT,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PLANEJADA',
+            evidence_url TEXT,
+            result_note TEXT,
+            created_by_user_id INTEGER,
+            created_by_name TEXT,
+            updated_by_name TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_mkt_actions_unit
+            ON mkt_actions(company_id, unit_name, start_date, end_date);
         -- Atalhos que cada pessoa fixou no menu principal (layout 2027).
         CREATE TABLE IF NOT EXISTS user_menu_prefs (
             user_id INTEGER PRIMARY KEY,
@@ -2122,7 +2161,7 @@ def get_access_profile_for_user(conn: sqlite3.Connection, user: Any) -> dict[str
 # uma unidade liberada. Quem gerencia usuários (Diretor/Administrador) sempre
 # vê, para validar antes de liberar. A liberação é feita na própria tela.
 # ─────────────────────────────────────────────────────────────────────────────
-FEATURE_GATES: dict[str, str] = {"crm-cotacoes": "cotacoes"}
+FEATURE_GATES: dict[str, str] = {"crm-cotacoes": "cotacoes", "mkt-acoes": "marketing"}
 
 
 DIFERENCIADO_SEED = ROOT_DIR / "seeds" / "diferenciado_inicial.csv"
@@ -2207,6 +2246,12 @@ def aplicar_liberacao_por_unidade(conn: sqlite3.Connection, user: Any, perfil: d
     travados = [m for m in perfil.get("modules", []) if m in FEATURE_GATES]
     if not travados:
         return
+    # Quem enxerga todas as unidades (Marketing) não depende da liberação de
+    # uma unidade: é quem vai usar a tela com todas elas.
+    # (pelo escopo do próprio perfil: perguntar as unidades permitidas voltaria
+    # a ler o perfil e entraria em laço)
+    if (perfil.get("dataScope") or "todos") == "todos":
+        return
     minhas = unidades_do_usuario(conn, user)
     for modulo in travados:
         if not (minhas & unidades_liberadas(conn, user["company_id"], FEATURE_GATES[modulo])):
@@ -2220,6 +2265,7 @@ def aplicar_liberacao_por_unidade(conn: sqlite3.Connection, user: Any, perfil: d
 FEATURES_LIBERAVEIS: dict[str, str] = {
     "cotacoes": "Cotações do Dia e piloto do MEC",
     "layout2027": "Layout 2027 — MEC e Ritos no topo do menu",
+    "marketing": "Ações de Marketing — reunião mensal e ações por unidade",
 }
 
 
@@ -6987,6 +7033,7 @@ def active_mapped_cities_for_units(conn: sqlite3.Connection, company_id: int, un
 MEETING_KINDS = [
     {"id": "REUNIAO", "label": "Reunião", "icon": "🗓️"},
     {"id": "TREINAMENTO", "label": "Treinamento", "icon": "🎓"},
+    {"id": "MARKETING", "label": "Reunião de Marketing", "icon": "📣"},
 ]
 MEETING_KIND_IDS = {k["id"] for k in MEETING_KINDS}
 
@@ -7593,7 +7640,7 @@ def save_meeting(
     meeting_id = payload.get("id")
     kind = normalize_upper(payload.get("kind")) or "REUNIAO"
     if kind not in MEETING_KIND_IDS:
-        raise ValueError("Tipo inválido: use Reunião ou Treinamento.")
+        raise ValueError("Tipo inválido: use Reunião, Treinamento ou Reunião de Marketing.")
     title = normalize_whitespace(payload.get("title"))
     if not title:
         raise ValueError("Informe o assunto da reunião.")
@@ -30234,7 +30281,11 @@ def reforco_ler(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params
         "SELECT * FROM crm_reforco WHERE company_id = ? AND unit_name = ? ORDER BY valid_from DESC, id DESC LIMIT 10",
         (cid, unidade)).fetchall()]
     opcoes = ctx["unidades"] if ctx["unidades"] is not None else list(CANONICAL_UNITS)
-    return {"unit": unidade, "units": opcoes, "today": hoje,
+    try:
+        acoes_mkt = mkt_vigentes(conn, cid, unidade) if unidade else []
+    except sqlite3.Error:
+        acoes_mkt = []
+    return {"unit": unidade, "units": opcoes, "today": hoje, "mktActions": acoes_mkt,
             "current": _reforco_dict(atual, vistos.get(atual["id"], 0)) if atual is not None else None,
             "history": historico, "teamSize": _reforco_equipe(conn, cid, unidade) if unidade else 0,
             "canEdit": True, "maxProducts": REFORCO_MAX_PRODUTOS}
@@ -30368,6 +30419,263 @@ def rota_reforco(conn: sqlite3.Connection, user: Any, metodo: str, path: str, da
     except sqlite3.Error as erro:
         print(f"[reforco] {erro}", flush=True)
         return 500, {"error": "Não consegui gravar o reforço. Tente de novo."}
+    return 404, {"error": "Rota não encontrada."}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Ações de Marketing (2027)
+#
+# O Marketing faz uma reunião por mês com cada gerente (ata no módulo Reuniões,
+# tipo MARKETING) e dali saem ações da unidade. Cada ação tem período, linha
+# foco, canal, responsável e status; a evidência é um link/foto e o resultado
+# é o faturamento da linha na unidade durante o período, contra a média diária
+# dos 90 dias anteriores. O gerente publica a ação vigente no Reforço do dia.
+# ─────────────────────────────────────────────────────────────────────────────
+MKT_STATUS = [
+    {"id": "PLANEJADA", "label": "Planejada"},
+    {"id": "EM_ANDAMENTO", "label": "Em andamento"},
+    {"id": "CONCLUIDA", "label": "Concluída"},
+    {"id": "NAO_EXECUTADA", "label": "Não executada"},
+]
+MKT_STATUS_IDS = {x["id"] for x in MKT_STATUS}
+MKT_CANAIS = ["WhatsApp", "Balcão", "Visita", "Ligação", "Redes sociais", "E-mail", "Evento", "Outro"]
+MKT_BASE_DIAS = 90
+
+
+def _mkt_ctx(conn: sqlite3.Connection, user: Any) -> dict[str, Any] | None:
+    perfil = get_access_profile_for_user(conn, user)
+    if not perfil or "mkt-acoes" not in perfil.get("modules", []):
+        return None
+    if (perfil.get("dataScope") or "todos") == "proprio":
+        return None
+    permitidas = crm_allowed_units_for_user(conn, user)
+    return {
+        "unidades": [normalize_unit(u) for u in permitidas] if permitidas is not None else list(CANONICAL_UNITS),
+        "todas": permitidas is None,
+        "gerencia": bool(perfil.get("canManageUsers")),
+        "nome": normalize_whitespace(user["full_name"] or user["username"]),
+    }
+
+
+def _mkt_linhas(conn: sqlite3.Connection, cid: int) -> list[str]:
+    return [r["l"] for r in conn.execute(
+        "SELECT DISTINCT UPPER(TRIM(item_subgroup)) AS l FROM item_catalog WHERE company_id = ? "
+        "AND TRIM(COALESCE(item_subgroup, '')) <> '' ORDER BY l", (cid,)).fetchall()]
+
+
+def _mkt_faturamento_linha(conn: sqlite3.Connection, cid: int, unidade: str, linha: str,
+                           de: str, ate: str) -> float:
+    d0, d1 = date.fromisoformat(de), date.fromisoformat(ate)
+    comps = sorted({f"{d0.year:04d}-{d0.month:02d}", f"{d1.year:04d}-{d1.month:02d}"})
+    vendedores: set[str] = set()
+    for c in comps:
+        vendedores.update(sellers_of_unit(conn, cid, c, unidade) or [])
+    if not vendedores:
+        return 0.0
+    ensure_catalogo_temp(conn, cid)
+    marc = ",".join("?" for _ in vendedores)
+    r = conn.execute(
+        f"""
+        SELECT COALESCE(SUM(f.net_value), 0) AS v
+        FROM fact_sales_detail f
+        {CATALOGO_JOIN_SQL}
+        WHERE f.company_id = ? AND date(f.issue_date) BETWEEN date(?) AND date(?)
+          AND UPPER(TRIM(COALESCE(c.item_subgroup, ''))) = ?
+          AND f.seller_name IN ({marc})
+        """, (cid, de, ate, normalize_upper(linha), *vendedores)).fetchone()
+    return float(r["v"] or 0)
+
+
+def _mkt_resultado(conn: sqlite3.Connection, cid: int, a: sqlite3.Row) -> dict[str, Any] | None:
+    """Faturamento da linha foco no período (até hoje) x média diária dos 90 dias antes."""
+    if not a["product_line"]:
+        return None
+    hoje = today_in_brazil()
+    inicio = date.fromisoformat(a["start_date"])
+    if inicio > hoje:
+        return None
+    fim = min(date.fromisoformat(a["end_date"]), hoje)
+    dias = (fim - inicio).days + 1
+    try:
+        valor = _mkt_faturamento_linha(conn, cid, a["unit_name"], a["product_line"], inicio.isoformat(), fim.isoformat())
+        b0 = inicio - timedelta(days=MKT_BASE_DIAS)
+        base_total = _mkt_faturamento_linha(conn, cid, a["unit_name"], a["product_line"],
+                                            b0.isoformat(), (inicio - timedelta(days=1)).isoformat())
+    except Exception as erro:  # noqa: BLE001
+        print(f"[mkt] resultado indisponível: {erro}", flush=True)
+        return None
+    esperado = base_total / MKT_BASE_DIAS * dias
+    return {"value": round(valor, 2), "expected": round(esperado, 2), "days": dias,
+            "deltaPct": round((valor / esperado - 1) * 100, 1) if esperado > 0 else None,
+            "until": fim.isoformat()}
+
+
+def _mkt_dict(conn: sqlite3.Connection, cid: int, a: sqlite3.Row, com_resultado: bool = True) -> dict[str, Any]:
+    return {
+        "id": a["id"], "unit": a["unit_name"], "meetingId": a["meeting_id"], "title": a["title"],
+        "description": a["description"] or "", "line": a["product_line"] or "", "channel": a["channel"] or "",
+        "owner": a["owner_name"] or "", "startDate": a["start_date"], "endDate": a["end_date"],
+        "status": a["status"], "evidenceUrl": a["evidence_url"] or "", "resultNote": a["result_note"] or "",
+        "createdBy": a["created_by_name"] or "", "updatedBy": a["updated_by_name"] or "",
+        "updatedAt": (a["updated_at"] or "")[:16].replace("T", " "),
+        "result": _mkt_resultado(conn, cid, a) if com_resultado else None,
+    }
+
+
+def mkt_vigentes(conn: sqlite3.Connection, cid: int, unidade: str) -> list[dict[str, Any]]:
+    """Ações da unidade valendo hoje — o gerente escolhe uma no Reforço do dia."""
+    hoje = today_in_brazil().isoformat()
+    return [_mkt_dict(conn, cid, a, com_resultado=False) for a in conn.execute(
+        "SELECT * FROM mkt_actions WHERE company_id = ? AND unit_name = ? AND start_date <= ? AND end_date >= ? "
+        "AND status IN ('PLANEJADA', 'EM_ANDAMENTO') ORDER BY start_date", (cid, unidade, hoje, hoje)).fetchall()]
+
+
+def mkt_painel(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    cid = user["company_id"]
+    hoje = today_in_brazil()
+    mes = normalize_whitespace(params.get("month")) or f"{hoje.year:04d}-{hoje.month:02d}"
+    if not re.fullmatch(r"\d{4}-\d{2}", mes):
+        mes = f"{hoje.year:04d}-{hoje.month:02d}"
+    unidade = normalize_unit(params.get("unit")) if params.get("unit") else ""
+    unidades = [u for u in ctx["unidades"] if not unidade or u == unidade]
+    ano, m = int(mes[:4]), int(mes[5:])
+    ini = f"{mes}-01"
+    fim = (date(ano + (m == 12), (m % 12) + 1, 1) - timedelta(days=1)).isoformat()
+    marc = ",".join("?" for _ in unidades) or "''"
+    acoes = conn.execute(
+        f"SELECT * FROM mkt_actions WHERE company_id = ? AND unit_name IN ({marc}) "
+        f"AND start_date <= ? AND end_date >= ? ORDER BY unit_name, start_date, id",
+        (cid, *unidades, fim, ini)).fetchall()
+    reunioes = conn.execute(
+        f"""
+        SELECT m.id, m.title, m.unit_name, m.occurred_at, m.status,
+               COUNT(p.id) AS participantes, COUNT(p.acknowledged_at) AS ciencias
+        FROM meetings m LEFT JOIN meeting_participants p ON p.meeting_id = m.id
+        WHERE m.company_id = ? AND m.kind = 'MARKETING' AND substr(m.occurred_at, 1, 7) = ?
+          AND m.unit_name IN ({marc})
+        GROUP BY m.id ORDER BY m.occurred_at
+        """, (cid, mes, *unidades)).fetchall()
+    painel = []
+    for u in unidades:
+        das = [a for a in acoes if a["unit_name"] == u]
+        rs = [r for r in reunioes if normalize_unit(r["unit_name"]) == u]
+        pub = [r for r in rs if r["status"] == "PUBLICADA"]
+        r0 = (pub or rs or [None])[0]
+        painel.append({
+            "unit": u,
+            "meeting": ({"id": r0["id"], "title": r0["title"], "date": (r0["occurred_at"] or "")[:10],
+                         "status": r0["status"], "participants": int(r0["participantes"] or 0),
+                         "acks": int(r0["ciencias"] or 0)} if r0 else None),
+            "counts": {s_["id"]: sum(1 for a in das if a["status"] == s_["id"]) for s_ in MKT_STATUS},
+            "total": len(das),
+        })
+    return {
+        "month": mes, "units": ctx["unidades"], "unit": unidade, "panel": painel,
+        "actions": [_mkt_dict(conn, cid, a) for a in acoes],
+        "meetings": [{"id": r["id"], "unit": normalize_unit(r["unit_name"]), "title": r["title"],
+                      "date": (r["occurred_at"] or "")[:10], "status": r["status"]} for r in reunioes],
+        "lines": _mkt_linhas(conn, cid), "channels": MKT_CANAIS, "statuses": MKT_STATUS,
+        "canDeleteAll": ctx["todas"] or ctx["gerencia"],
+    }
+
+
+def mkt_salvar(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], d: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    cid = user["company_id"]
+    unidade = normalize_unit(d.get("unit"))
+    if unidade not in ctx["unidades"]:
+        return 400, {"error": "Escolha uma unidade que você acompanha."}
+    titulo = normalize_whitespace(d.get("title"))[:160]
+    if len(titulo) < 3:
+        return 400, {"error": "Descreva a ação em poucas palavras."}
+    de, ate = normalize_whitespace(d.get("startDate")), normalize_whitespace(d.get("endDate"))
+    try:
+        if date.fromisoformat(ate) < date.fromisoformat(de):
+            return 400, {"error": "A data final é antes da inicial."}
+    except ValueError:
+        return 400, {"error": "Informe o período da ação (de / até)."}
+    status = normalize_upper(d.get("status") or "PLANEJADA")
+    if status not in MKT_STATUS_IDS:
+        return 400, {"error": "Status inválido."}
+    canal = normalize_whitespace(d.get("channel"))[:40]
+    linha = normalize_upper(d.get("line"))[:80]
+    reuniao = d.get("meetingId") or None
+    if reuniao:
+        ok = conn.execute("SELECT id FROM meetings WHERE id = ? AND company_id = ?", (reuniao, cid)).fetchone()
+        reuniao = ok["id"] if ok else None
+    evid = normalize_whitespace(d.get("evidenceUrl"))[:500]
+    if evid and not re.match(r"https?://", evid, re.I):
+        return 400, {"error": "Evidência: cole um link começando com http (foto, post, pasta)."}
+    campos = (unidade, reuniao, titulo, normalize_texto_longo(d.get("description"))[:1000] or None,
+              linha or None, canal or None, normalize_whitespace(d.get("owner"))[:80] or None,
+              de, ate, status, evid or None, normalize_texto_longo(d.get("resultNote"))[:1000] or None)
+    agora = now_iso()
+    aid = d.get("id")
+    if aid:
+        a = conn.execute("SELECT unit_name FROM mkt_actions WHERE id = ? AND company_id = ?", (aid, cid)).fetchone()
+        if not a or normalize_unit(a["unit_name"]) not in ctx["unidades"]:
+            return 404, {"error": "Ação não encontrada."}
+        conn.execute(
+            "UPDATE mkt_actions SET unit_name = ?, meeting_id = ?, title = ?, description = ?, product_line = ?, "
+            "channel = ?, owner_name = ?, start_date = ?, end_date = ?, status = ?, evidence_url = ?, "
+            "result_note = ?, updated_by_name = ?, updated_at = ? WHERE id = ?",
+            (*campos, ctx["nome"], agora, aid))
+    else:
+        aid = conn.execute(
+            "INSERT INTO mkt_actions (company_id, unit_name, meeting_id, title, description, product_line, channel, "
+            "owner_name, start_date, end_date, status, evidence_url, result_note, created_by_user_id, "
+            "created_by_name, updated_by_name, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, *campos, user["id"], ctx["nome"], ctx["nome"], agora, agora)).lastrowid
+    audit_log(conn, cid, user["id"], "salvar", "mkt_actions", str(aid),
+              {"unidade": unidade, "status": status, "titulo": titulo})
+    conn.commit()
+    a = conn.execute("SELECT * FROM mkt_actions WHERE id = ?", (aid,)).fetchone()
+    return 200, {"action": _mkt_dict(conn, cid, a)}
+
+
+def mkt_status(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], d: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    cid = user["company_id"]
+    status = normalize_upper(d.get("status"))
+    if status not in MKT_STATUS_IDS:
+        return 400, {"error": "Status inválido."}
+    a = conn.execute("SELECT * FROM mkt_actions WHERE id = ? AND company_id = ?", (d.get("id"), cid)).fetchone()
+    if not a or normalize_unit(a["unit_name"]) not in ctx["unidades"]:
+        return 404, {"error": "Ação não encontrada."}
+    conn.execute("UPDATE mkt_actions SET status = ?, updated_by_name = ?, updated_at = ? WHERE id = ?",
+                 (status, ctx["nome"], now_iso(), a["id"]))
+    audit_log(conn, cid, user["id"], "status", "mkt_actions", str(a["id"]), {"de": a["status"], "para": status})
+    conn.commit()
+    return 200, {"ok": True}
+
+
+def mkt_excluir(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], d: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    cid = user["company_id"]
+    a = conn.execute("SELECT * FROM mkt_actions WHERE id = ? AND company_id = ?", (d.get("id"), cid)).fetchone()
+    if not a or normalize_unit(a["unit_name"]) not in ctx["unidades"]:
+        return 404, {"error": "Ação não encontrada."}
+    if not (ctx["todas"] or ctx["gerencia"] or a["created_by_user_id"] == user["id"]):
+        return 403, {"error": "Só quem criou a ação ou o Marketing pode excluir. Marque como “Não executada”."}
+    conn.execute("DELETE FROM mkt_actions WHERE id = ?", (a["id"],))
+    audit_log(conn, cid, user["id"], "excluir", "mkt_actions", str(a["id"]), {"titulo": a["title"]})
+    conn.commit()
+    return 200, {"ok": True}
+
+
+def rota_mkt(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    ctx = _mkt_ctx(conn, user)
+    if ctx is None:
+        return 403, {"error": "A tela Ações de Marketing ainda não foi liberada para você."}
+    try:
+        if metodo == "GET" and path == "/api/crm/mkt":
+            return 200, mkt_painel(conn, user, ctx, dados)
+        if metodo == "POST" and path == "/api/crm/mkt/save":
+            return mkt_salvar(conn, user, ctx, dados)
+        if metodo == "POST" and path == "/api/crm/mkt/status":
+            return mkt_status(conn, user, ctx, dados)
+        if metodo == "POST" and path == "/api/crm/mkt/delete":
+            return mkt_excluir(conn, user, ctx, dados)
+    except sqlite3.Error as erro:
+        print(f"[mkt] {erro}", flush=True)
+        return 500, {"error": "Não consegui gravar a ação. Tente de novo."}
     return 404, {"error": "Rota não encontrada."}
 
 
@@ -31683,6 +31991,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return
+            if path.startswith("/api/crm/mkt"):
+                user = self._require_auth()
+                if not user:
+                    return
+                params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_mkt(conn, user, "GET", path, params)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
             if path.startswith("/api/crm/reforco") or path == "/api/crm/releases":
                 user = self._require_auth()
                 if not user:
@@ -32904,6 +33222,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with closing(get_connection()) as conn:
                     codigo, corpo = rota_pesquisa(conn, user, "POST", path, payload)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
+            if path.startswith("/api/crm/mkt"):
+                user = self._require_auth()
+                if not user:
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_mkt(conn, user, "POST", path, payload)
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return
