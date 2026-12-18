@@ -27175,6 +27175,10 @@ function v2Chave(c) {
     valor = `${Math.round(c.value)}%`;
     meta = c.hasGoal ? c.detail : "sem meta cadastrada no mês";
     chip = ok ? "✓ no ritmo" : "abaixo de 95%";
+  } else if (c.id === "positivacao" && c.noData) {
+    valor = "—";
+    meta = `sua meta: ${c.goal} · as compras do mês por cliente ainda não foram importadas`;
+    chip = "aguardando dados";
   } else if (c.id === "positivacao") {
     valor = number(c.value);
     meta = `sua meta: ${c.goal}${c.missing ? ` · faltam ${c.missing}` : ""}`;
@@ -27189,7 +27193,7 @@ function v2Chave(c) {
       <div class="v2-chave-top"><span>${escapeHtml(c.label)}</span><span class="v2-chip ${ok ? "ok" : "warn"}">${chip}</span></div>
       <div class="v2-chave-val">${valor}</div>
       <div class="v2-chave-meta">${escapeHtml(meta)}</div>
-      ${c.id === "positivacao" && c.missing > 0 ? `<a href="#" class="v2-chave-link" onclick="event.preventDefault(); v2AbrirSemCompra()">Ver quem ainda não comprou →</a>` : ""}
+      ${c.id === "positivacao" && c.missing > 0 && !c.noData ? `<a href="#" class="v2-chave-link" onclick="event.preventDefault(); v2AbrirSemCompra()">Ver quem ainda não comprou →</a>` : ""}
     </div>`;
 }
 

@@ -31097,7 +31097,11 @@ def premio_vendedor(conn: sqlite3.Connection, cid: int, vendedor: str, comp: str
 
     # 2. Positivados da carteira x meta individual
     cods, origem_cart = premio_carteira(conn, cid, comp, nome)
-    positivados = len(cods & premio_compraram(conn, cid, comp))
+    compraram = premio_compraram(conn, cid, comp)
+    positivados = len(cods & compraram)
+    # Sem o "faturamento consolidado por cliente" do mês importado, não dá para
+    # saber quem comprou: mostrar 0 faria o vendedor achar que não positivou ninguém.
+    sem_dado_pos = not compraram
     meta_pos, origem_meta = premio_meta_positivacao(conn, cid, comp, nome)
 
     # 3. Ligações ativas válidas x meta (proporcional a férias, para cima)
@@ -31135,7 +31139,8 @@ def premio_vendedor(conn: sqlite3.Connection, cid: int, vendedor: str, comp: str
          "detail": (f"realizado {round(pct_real)}% · gatilho {int(PREMIO_GATILHO_VENDAS)}%" if not fechado
                     else f"gatilho {int(PREMIO_GATILHO_VENDAS)}%"), "hasGoal": meta_venda > 0},
         {"id": "positivacao", "label": "Positivados da carteira", "ok": positivados >= meta_pos,
-         "value": positivados, "goal": meta_pos, "missing": max(0, meta_pos - positivados)},
+         "value": positivados, "goal": meta_pos, "missing": max(0, meta_pos - positivados),
+         "noData": sem_dado_pos},
         {"id": "ligacoes", "label": "Ligações ativas válidas", "ok": pct_lig >= PREMIO_MIN_LIGACOES,
          "value": ligacoes, "goal": meta_lig, "pct": round(pct_lig * 100, 1), "step": round(degrau * 100)},
     ]
