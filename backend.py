@@ -3965,6 +3965,30 @@ def current_role_and_unit(conn: sqlite3.Connection, company_id: int, person_name
     return None, None
 
 
+
+def last_known_unit(conn: sqlite3.Connection, company_id: int, person_name: str) -> str | None:
+    """Última unidade da pessoa, mesmo com a vigência encerrada (desligado).
+
+    Serve para o gerente continuar enxergando a carteira de quem saiu até
+    redistribuir os clientes: sem isso o nome sumia da lista dele.
+    """
+    alvo_pk, alvo_sk = person_key(person_name), short_person_key(person_name)
+    for row in conn.execute(
+            "SELECT person_name, base_unit FROM people_records WHERE company_id = ? "
+            "AND TRIM(COALESCE(base_unit, '')) <> '' "
+            "ORDER BY COALESCE(valid_to, '9999-12-31') DESC, date(valid_from) DESC", (company_id,)).fetchall():
+        if person_key(row["person_name"]) == alvo_pk or (alvo_sk and short_person_key(row["person_name"]) == alvo_sk):
+            return normalize_unit(row["base_unit"])
+    return None
+
+
+def sellers_with_portfolio(conn: sqlite3.Connection, company_id: int) -> set[str]:
+    """Chaves (person_key) de quem ainda tem cliente na carteira do cadastro."""
+    return {person_key(r["n"]) for r in conn.execute(
+        "SELECT DISTINCT internal_seller_name AS n FROM crm_client_profiles WHERE company_id = ? "
+        "AND TRIM(COALESCE(internal_seller_name, '')) <> ''", (company_id,)).fetchall()}
+
+
 # ─── Territórios: bairro decide, cidade é o segundo nível ───────────────────
 
 TERRITORIO_COMPARTILHADO = "COMPARTILHADA"
@@ -4344,7 +4368,8 @@ def resolve_city_unit(conn: sqlite3.Connection, company_id: int, city_name: str 
 
 
 def build_seller_unit_map(
-    conn: sqlite3.Connection, company_id: int, competence: str | None = None
+    conn: sqlite3.Connection, company_id: int, competence: str | None = None,
+    incluir_desligados: bool = False,
 ) -> dict[str, str]:
     """Vendedor → unidade base, na vigência da competência. Uma query só.
 
@@ -4367,6 +4392,18 @@ def build_seller_unit_map(
         for chave in (person_key(row["person_name"]), short_person_key(row["person_name"])):
             if chave and chave not in mapa:
                 mapa[chave] = normalize_unit(row["base_unit"])
+    if incluir_desligados:
+        # Carteira: cliente no nome de quem saiu continua na última unidade dele
+        # até ser redistribuído, em vez de se espalhar pelo mapa de cidades.
+        for row in conn.execute(
+            "SELECT person_name, base_unit FROM people_records WHERE company_id = ? "
+            "AND TRIM(COALESCE(base_unit, '')) <> '' "
+            "ORDER BY COALESCE(valid_to, '9999-12-31') DESC, date(valid_from) DESC",
+            (company_id,),
+        ).fetchall():
+            for chave in (person_key(row["person_name"]), short_person_key(row["person_name"])):
+                if chave and chave not in mapa:
+                    mapa[chave] = normalize_unit(row["base_unit"])
     return mapa
 
 
@@ -16183,6 +16220,9 @@ def scoped_filters_for_user(conn: sqlite3.Connection, company_id: int, user: sql
             scoped["city_name"] = None
     if requested_seller:
         _, seller_base_unit = current_role_and_unit(conn, company_id, requested_seller, competence)
+        if not seller_base_unit:
+            # Desligado: vale a última unidade, para o gerente achar a carteira dele.
+            seller_base_unit = last_known_unit(conn, company_id, requested_seller)
         if normalize_unit(seller_base_unit) not in linked_units:
             scoped["seller_name"] = None
     return scoped
@@ -16380,7 +16420,7 @@ def crm_base_client_rows(
 
     # Precarrega os três mapas de unidade em uma query cada (evita N+1)
     city_unit_map = build_city_unit_map(conn, company_id, c0)
-    seller_unit_map = build_seller_unit_map(conn, company_id, c0)
+    seller_unit_map = build_seller_unit_map(conn, company_id, c0, incluir_desligados=True)
     territory_map = build_territory_map(conn, company_id, c0)
     _etapa("mapas")
     # A UNIDADE NÃO FILTRA AQUI — de propósito, e isso é o coração da performance.
@@ -31944,6 +31984,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 with closing(get_connection()) as conn:
                     company_id = user["company_id"]
                     competences = query_competences(conn, company_id)
+                    desligados: set[str] = set()
                     if user["role"] == "Vendedor":
                         seller_name = seller_identity_for_user(user)
                         _, base_unit = current_role_and_unit(conn, company_id, seller_name, competences[0] if competences else date.today().strftime("%Y-%m"))
@@ -31962,6 +32003,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             units = linked_units
                             seller_competence = competences[0] if competences else date.today().strftime("%Y-%m")
                             sellers = []
+                            com_carteira = sellers_with_portfolio(conn, company_id)
                             for row in conn.execute(
                                 "SELECT DISTINCT seller_name FROM fact_vendor_summary WHERE company_id = ? ORDER BY seller_name",
                                 (company_id,),
@@ -31970,6 +32012,12 @@ class AppHandler(BaseHTTPRequestHandler):
                                 _, seller_base_unit = current_role_and_unit(conn, company_id, seller_name, seller_competence)
                                 if normalize_unit(seller_base_unit) in linked_units:
                                     sellers.append(seller_name)
+                                elif not seller_base_unit and person_key(seller_name) in com_carteira \
+                                        and last_known_unit(conn, company_id, seller_name) in linked_units:
+                                    # Saiu da empresa mas ainda tem clientes no nome:
+                                    # o gerente precisa da lista para redistribuir.
+                                    sellers.append(seller_name)
+                                    desligados.add(seller_name)
                             cities = active_mapped_cities_for_units(conn, company_id, linked_units)
                         else:
                             units = []
@@ -31990,7 +32038,10 @@ class AppHandler(BaseHTTPRequestHandler):
                         pname = normalize_whitespace(r["person_name"])
                         if pname and pname not in seller_unit_map:
                             seller_unit_map[pname] = normalize_whitespace(r["base_unit"])
-                    sellers_with_units = [{"name": s, "unit": seller_unit_map.get(s)} for s in sellers]
+                    sellers_with_units = [{"name": s, "inactive": s in desligados,
+                                           "unit": seller_unit_map.get(s) or (last_known_unit(conn, company_id, s)
+                                                                              if s in desligados else None)}
+                                          for s in sellers]
                     self._set_headers(200)
                     self.wfile.write(json_dumps({
                         "competences": competences, "units": units, "sellers": sellers,

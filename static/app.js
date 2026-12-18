@@ -17435,7 +17435,7 @@ function crmFilterToolbar() {
           <label>Vendedor</label>
           <select onchange="updateCrmClientFilter('seller', this.value)">
             <option value="">Todos</option>
-            ${sellersForCrmFilter().map((s) => `<option value="${escapeHtml(s)}" ${filters.seller === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+            ${sellersForCrmFilter().map((s) => `<option value="${escapeHtml(s)}" ${filters.seller === s ? "selected" : ""}>${escapeHtml(s)}${(state.options.sellersWithUnits || []).some((x) => x.name === s && x.inactive) ? " — desligado, redistribuir carteira" : ""}</option>`).join("")}
           </select>
         </div>
         <div class="field">
