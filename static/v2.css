@@ -161,3 +161,4 @@ body.v2 .v2-mini { border: 1px solid #d9e2e9; background: #fff; border-radius: 8
 body.v2 .v2-estr input { margin: 0; }
 body.v2 .main { align-content: start; }
 body.v2 .v2-peso { align-self: flex-start; white-space: nowrap; }
+body.v2 .v2-chave-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #174a66; text-decoration: none; border-bottom: 1px dashed #174a66; }

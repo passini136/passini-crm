@@ -27189,6 +27189,7 @@ function v2Chave(c) {
       <div class="v2-chave-top"><span>${escapeHtml(c.label)}</span><span class="v2-chip ${ok ? "ok" : "warn"}">${chip}</span></div>
       <div class="v2-chave-val">${valor}</div>
       <div class="v2-chave-meta">${escapeHtml(meta)}</div>
+      ${c.id === "positivacao" && c.missing > 0 ? `<a href="#" class="v2-chave-link" onclick="event.preventDefault(); v2AbrirSemCompra()">Ver quem ainda não comprou →</a>` : ""}
     </div>`;
 }
 
@@ -27611,4 +27612,13 @@ function v2FiltroHtml() {
       </select></label>` : "";
   return `<div class="v2-filtro">${mesSel}${unidadeSel}${vendedorSel}
     ${state.ui.loading.filters ? '<span class="text-small" style="color:var(--accent);font-weight:600">Buscando…</span>' : ""}</div>`;
+}
+
+
+/** Card de positivados → Carteira filtrada nos clientes sem compra no mês. */
+function v2AbrirSemCompra() {
+  state.crm.crmClientFilters.purchaseMonth = "SEM_COMPRA";
+  state.crm.pagination.page = 1;
+  switchTab("crm-clientes");
+  loadCrmClients({ reason: "filter-change" });
 }
