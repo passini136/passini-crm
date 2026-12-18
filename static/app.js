@@ -27228,7 +27228,7 @@ function v2PremiacaoCardHtml(d, completo = false) {
             <li><b>Para ganhar, abra as 3 chaves:</b> vender pelo menos 95% da meta, positivar a sua meta de clientes e fazer pelo menos metade das ligações.</li>
             <li><b>Vendas:</b> durante o mês vale a previsão de quanto você vai fechar no ritmo de hoje. No fim do mês, vale o que vendeu.</li>
             <li><b>Quanto vale:</b> quem vende menos de R$ 160 mil ganha até R$ 200; até R$ 310 mil, até R$ 400; acima disso, até R$ 550.</li>
-            <li><b>Positivados:</b> clientes da sua carteira que compraram no mês. Sua meta este mês: ${escapeHtml(String((d.keys.find((k) => k.id === "positivacao") || {}).goal || ""))}.</li>
+            <li><b>Positivados:</b> clientes da sua carteira que compraram no mês. Para a premiação, vale a carteira do dia 1º: cliente que entrar na sua carteira depois só conta no mês seguinte, e cliente que sair continua contando para você até o fim do mês. Sua meta este mês: ${escapeHtml(String((d.keys.find((k) => k.id === "positivacao") || {}).goal || ""))}.</li>
             <li><b>Ligações:</b> só conta ligação que você fez e em que falou com o cliente. Não atendeu, pediu retorno, cliente que ligou e WhatsApp não contam. Meta: ${escapeHtml(d.method.metaLigacoes)}.</li>
             <li><b>A conta:</b> o prêmio é pago na mesma proporção das ligações, de 10 em 10%. Exemplo: fez 68% das ligações, leva 60% do prêmio. Abaixo de 50%, não leva. A premiação de fornecedor segue a mesma regra.</li>
           </ul>
