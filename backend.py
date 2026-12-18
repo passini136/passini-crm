@@ -1372,6 +1372,17 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL,
             PRIMARY KEY (company_id, competence, person_key)
         );
+        -- Até 20 clientes estratégicos que o gerente escolhe por mês (pilar de 10%).
+        CREATE TABLE IF NOT EXISTS premio_estrategicos (
+            company_id INTEGER NOT NULL,
+            competence TEXT NOT NULL,
+            unit_name TEXT NOT NULL,
+            client_key TEXT NOT NULL,
+            client_name TEXT,
+            added_by TEXT,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (company_id, competence, unit_name, client_key)
+        );
         -- Atalhos que cada pessoa fixou no menu principal (layout 2027).
         CREATE TABLE IF NOT EXISTS user_menu_prefs (
             user_id INTEGER PRIMARY KEY,
@@ -22235,6 +22246,8 @@ def get_dashboard_data(conn: sqlite3.Connection, company_id: int, filters: dict[
                 "goalAttainmentPct": round(safe_div(revenue_net, revenue_goal) * 100 if revenue_goal else 0.0, 2),
                 "projectedGoalAttainmentPct": round(safe_div(projected_revenue, revenue_goal) * 100 if revenue_goal else 0.0, 2),
                 "marginValue": round(finite_or_none(official_row.get("margin_value")) or 0, 2) if official_row else None,
+                # Markup = venda ÷ custo (mesma conta da coluna MARGEM do Alfa).
+                "markup": round(gross_sales / cost_value, 3) if cost_value > 0 else None,
                 "qtySold": round(qty_sold, 2),
                 "ticketPerPiece": round(safe_div(revenue_net, qty_sold), 2),
                 "metaDiaria": round(daily_goal_value, 2),
@@ -31164,7 +31177,232 @@ def rota_premio(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dad
                 and (perfil.get("dataScope") or "todos") != "proprio":
             return 403, {"error": "Vendedor de outra unidade."}
         return 200, corpo
+    if path in ("/api/crm/premio/gerente", "/api/crm/premio/estrategicos"):
+        if (perfil.get("dataScope") or "todos") == "proprio":
+            return 403, {"error": "Tela do gerente."}
+        unidade, erro = _premio_unidade_do_usuario(conn, user, dados.get("unit") or "")
+        if erro:
+            return 400, {"error": erro}
+        gerente = seller_identity_for_user(user) if (perfil.get("dataScope") or "todos") != "todos" \
+            else normalize_whitespace(dados.get("manager"))
+        if path == "/api/crm/premio/estrategicos" and metodo == "POST":
+            if em_visao_de_outro(user):
+                return 403, {"error": "Modo somente leitura."}
+            chave = normalize_whitespace(dados.get("clientKey"))
+            if not chave:
+                return 400, {"error": "Cliente inválido."}
+            if dados.get("remove"):
+                conn.execute("DELETE FROM premio_estrategicos WHERE company_id = ? AND competence = ? "
+                             "AND unit_name = ? AND client_key = ?", (cid, comp, unidade, chave))
+            else:
+                n = conn.execute("SELECT COUNT(*) FROM premio_estrategicos WHERE company_id = ? AND competence = ? "
+                                 "AND unit_name = ?", (cid, comp, unidade)).fetchone()[0]
+                if n >= PREMIO_GER_MAX_ESTRATEGICOS:
+                    return 400, {"error": f"A lista já tem {PREMIO_GER_MAX_ESTRATEGICOS} clientes. Tire um para incluir outro."}
+                conn.execute("INSERT OR IGNORE INTO premio_estrategicos (company_id, competence, unit_name, client_key, "
+                             "client_name, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (cid, comp, unidade, chave, normalize_whitespace(dados.get("clientName")) or chave,
+                              seller_identity_for_user(user), now_iso()))
+            conn.commit()
+            return 200, premio_estrategicos(conn, cid, comp, unidade, gerente)
+        if metodo == "GET" and path == "/api/crm/premio/gerente":
+            try:
+                return 200, premio_gerente(conn, cid, unidade, comp, gerente)
+            except sqlite3.Error as erro:
+                print(f"[premio] gerente: {erro}", flush=True)
+                return 500, {"error": "Não consegui calcular a premiação agora."}
     return 404, {"error": "Rota não encontrada."}
+
+
+# ─── Premiação do gerente (regra 2027) ──────────────────────────────────────
+# Gatilho: unidade >= 95% da meta (projeção no mês) E markup >= 1,47.
+# Valor = base pelo faturamento x multiplicador x soma dos pilares.
+PREMIO_GER_BASE = [(900000.0, 1000.0), (1700000.0, 1200.0), (2300000.0, 1400.0), (None, 1700.0)]
+PREMIO_GER_MULT = [(110.0, 1.5), (100.0, 1.0), (95.0, 0.5)]
+PREMIO_GER_MARGEM = [(1.58, 1.0), (1.53, 0.8), (1.47, 0.5)]
+PREMIO_GER_PESOS = {"margem": 0.50, "ligacoes": 0.15, "positivacao": 0.15, "ritos": 0.10, "estrategicos": 0.10}
+PREMIO_GER_MAX_ESTRATEGICOS = 20
+
+
+def premio_ger_base(faturamento: float) -> float:
+    for limite, valor in PREMIO_GER_BASE:
+        if limite is None or faturamento <= limite:
+            return valor
+    return PREMIO_GER_BASE[-1][1]
+
+
+def premio_ger_mult(pct: float) -> float:
+    for piso, mult in PREMIO_GER_MULT:
+        if pct >= piso:
+            return mult
+    return 0.0
+
+
+def premio_ger_margem(markup: float | None) -> float:
+    if markup is None:
+        return 0.0
+    for piso, nota in PREMIO_GER_MARGEM:
+        if markup >= piso - 1e-9:
+            return nota
+    return 0.0
+
+
+def _premio_semanas(comp: str, fechado: bool) -> list[tuple[date, date]]:
+    """Semanas (seg–dom) que tocam o mês; no mês aberto, só até a de hoje."""
+    ini, fim = first_day_of_competence(comp), last_day_of_competence(comp)
+    hoje = today_in_brazil()
+    semanas, seg = [], ini - timedelta(days=ini.weekday())
+    while seg <= fim:
+        if not fechado and seg > hoje:
+            break
+        semanas.append((max(seg, ini), min(seg + timedelta(days=6), fim)))
+        seg += timedelta(days=7)
+    return semanas
+
+
+def premio_ritos(conn: sqlite3.Connection, cid: int, comp: str, unidade: str, vendedores: list[str],
+                 fechado: bool) -> dict[str, Any]:
+    ini, fim = first_day_of_competence(comp).isoformat(), last_day_of_competence(comp).isoformat()
+    datas = [str(r["occurred_at"])[:10] for r in conn.execute(
+        "SELECT occurred_at, unit_name FROM meetings WHERE company_id = ? AND kind = 'REUNIAO' "
+        "AND status = 'PUBLICADA' AND substr(occurred_at, 1, 10) BETWEEN ? AND ?",
+        (cid, ini, fim)).fetchall() if normalize_unit(r["unit_name"]) == unidade]
+    hoje = today_in_brazil()
+    semanas = _premio_semanas(comp, fechado)
+    feitas = [any(a.isoformat() <= d <= b.isoformat() for d in datas) for a, b in semanas]
+    # A semana corrente só entra na conta depois de feita (ou quando acabou).
+    conta = [f or fechado or b < hoje for (a, b), f in zip(semanas, feitas)]
+    sem_total = sum(conta) or 0
+    sem_feitas = sum(1 for f, c in zip(feitas, conta) if f and c)
+    pks = {person_key(v) for v in vendedores}
+    com_feedback = {r["person_key"] for r in conn.execute(
+        "SELECT person_key, unit_name FROM feedbacks WHERE company_id = ? AND kind = 'VENDEDOR' "
+        "AND status <> 'RASCUNHO' AND substr(COALESCE(published_at, created_at), 1, 10) BETWEEN ? AND ?",
+        (cid, ini, fim)).fetchall()} & pks
+    nota_reu = (sem_feitas / sem_total) if sem_total else 0.0
+    nota_fb = (len(com_feedback) / len(pks)) if pks else 0.0
+    return {"weeksDone": sem_feitas, "weeksDue": sem_total, "feedbackDone": len(com_feedback),
+            "feedbackDue": len(pks), "score": round(0.5 * nota_reu + 0.5 * nota_fb, 4)}
+
+
+def premio_estrategicos(conn: sqlite3.Connection, cid: int, comp: str, unidade: str,
+                        gerente: str) -> dict[str, Any]:
+    linhas = conn.execute(
+        "SELECT client_key, client_name FROM premio_estrategicos WHERE company_id = ? AND competence = ? "
+        "AND unit_name = ? ORDER BY client_name", (cid, comp, unidade)).fetchall()
+    ini, fim = first_day_of_competence(comp).isoformat(), last_day_of_competence(comp).isoformat()
+    nomes = [normalize_upper(v) for v in (seller_name_variants(conn, cid, gerente) or [gerente])] if gerente else []
+    contatados: dict[str, str] = {}
+    if linhas and nomes:
+        marc = ",".join("?" for _ in nomes)
+        tent = ",".join("?" for _ in PREMIO_RESULTADOS_TENTATIVA)
+        chaves = [r["client_key"] for r in linhas]
+        marc_c = ",".join("?" for _ in chaves)
+        for r in conn.execute(
+                f"""SELECT client_key, MAX(occurred_at) AS ult FROM crm_interactions
+                    WHERE company_id = ? AND UPPER(TRIM(seller_name)) IN ({marc})
+                      AND contact_type_code IN ('LIGACAO', 'VISITA') AND result_code NOT IN ({tent})
+                      AND client_key IN ({marc_c})
+                      AND substr(replace(occurred_at, 'T', ' '), 1, 10) BETWEEN ? AND ?
+                    GROUP BY client_key""",
+                (cid, *nomes, *PREMIO_RESULTADOS_TENTATIVA, *chaves, ini, fim)).fetchall():
+            contatados[r["client_key"]] = str(r["ult"])[:10]
+    itens = [{"clientKey": r["client_key"], "clientName": r["client_name"] or r["client_key"],
+              "contactedAt": contatados.get(r["client_key"])} for r in linhas]
+    feitos = sum(1 for i in itens if i["contactedAt"])
+    return {"items": itens, "done": feitos, "goal": PREMIO_GER_MAX_ESTRATEGICOS,
+            "score": round(min(1.0, feitos / PREMIO_GER_MAX_ESTRATEGICOS), 4)}
+
+
+def premio_gerente(conn: sqlite3.Connection, cid: int, unidade: str, comp: str, gerente: str) -> dict[str, Any]:
+    fechado = comp < _comp_atual()
+    filtros = build_filters_from_query({})
+    filtros["competence_start"] = filtros["competence_end"] = comp
+    dados = get_dashboard_data_cached(conn, cid, filtros)
+    linha_u = next((u for u in dados.get("unitPerformance", []) or []
+                    if normalize_unit(u.get("unitName")) == unidade), None) or {}
+    meta = float(linha_u.get("revenueGoal") or 0)
+    real = float(linha_u.get("revenueNet") or 0)
+    proj = float(linha_u.get("projectedRevenue") or real)
+    base_fat = real if fechado else proj
+    pct = base_fat / meta * 100 if meta else 0.0
+    markup = linha_u.get("markup")
+    markup = float(markup) if markup is not None else None
+
+    gk = person_key(gerente) if gerente else ""
+    vendedores = [r.get("sellerName") for r in dados.get("sellerRanking", []) or []
+                  if normalize_unit(r.get("baseUnit")) == unidade and r.get("sellerName")
+                  and person_key(r.get("sellerName")) != gk]
+    equipe = []
+    for v in vendedores:
+        try:
+            pv = premio_vendedor(conn, cid, v, comp)
+        except sqlite3.Error as erro:
+            print(f"[premio] {v}: {erro}", flush=True)
+            continue
+        lig = next(c for c in pv["keys"] if c["id"] == "ligacoes")
+        pos = next(c for c in pv["keys"] if c["id"] == "positivacao")
+        ven = next(c for c in pv["keys"] if c["id"] == "vendas")
+        d_ontem = None
+        if not fechado:
+            d = today_in_brazil() - timedelta(days=1)
+            while d.weekday() >= 5:
+                d -= timedelta(days=1)
+            d_ontem = d.isoformat()
+        n_ontem = sum(premio_ligacoes_por_dia(conn, cid, pv["seller"], d_ontem, d_ontem).values()) if d_ontem else None
+        equipe.append({"seller": pv["seller"], "yesterday": n_ontem, "yesterdayDate": d_ontem,
+                       "dailyGoal": pv["dailyCallGoal"],
+                       "calls": lig["value"], "callsGoal": lig["goal"], "callsPct": lig["pct"],
+                       "positive": pos["value"], "positiveGoal": pos["goal"], "salesPct": ven["value"],
+                       "unlocked": pv["unlocked"], "keys": {c["id"]: c["ok"] for c in pv["keys"]},
+                       "potential": pv["potential"]})
+    n = len(equipe)
+    lig_ok = sum(1 for e in equipe if e["callsGoal"] and e["calls"] >= e["callsGoal"])
+    pos_ok = sum(1 for e in equipe if e["positive"] >= e["positiveGoal"])
+    ritos = premio_ritos(conn, cid, comp, unidade, [e["seller"] for e in equipe], fechado)
+    estr = premio_estrategicos(conn, cid, comp, unidade, gerente)
+    nota_margem = premio_ger_margem(markup)
+    pilares = [
+        {"id": "margem", "label": "Margem (markup)", "weight": 50, "score": nota_margem,
+         "detail": ("markup " + f"{markup:.2f}".replace(".", ",") if markup else "sem dado") + " · paga 100% a partir de 1,58"},
+        {"id": "ligacoes", "label": "Ligações da equipe", "weight": 15, "score": round(lig_ok / n, 4) if n else 0.0,
+         "detail": f"{lig_ok} de {n} vendedores com 100% da meta"},
+        {"id": "positivacao", "label": "Positivação da equipe", "weight": 15, "score": round(pos_ok / n, 4) if n else 0.0,
+         "detail": f"{pos_ok} de {n} vendedores na meta"},
+        {"id": "ritos", "label": "Ritos", "weight": 10, "score": ritos["score"],
+         "detail": f"reunião semanal {ritos['weeksDone']}/{ritos['weeksDue']} · feedback {ritos['feedbackDone']}/{ritos['feedbackDue']}"},
+        {"id": "estrategicos", "label": "Contatos estratégicos", "weight": 10, "score": estr["score"],
+         "detail": f"{estr['done']} de {estr['goal']} contatados"},
+    ]
+    soma = sum(p["weight"] / 100 * p["score"] for p in pilares)
+    base = premio_ger_base(base_fat)
+    mult = premio_ger_mult(pct)
+    gatilho_venda = pct >= PREMIO_GATILHO_VENDAS
+    gatilho_margem = markup is not None and markup >= 1.47 - 1e-9
+    liberado = gatilho_venda and gatilho_margem
+    return {
+        "unit": unidade, "manager": gerente, "competence": comp, "closed": fechado,
+        "simulation": comp < PREMIO_INICIO,
+        "sales": {"goal": round(meta, 2), "realized": round(real, 2), "projected": round(proj, 2),
+                  "pct": round(pct, 1), "pctRealized": round(real / meta * 100, 1) if meta else 0.0},
+        "markup": markup, "gates": {"sales": gatilho_venda, "margin": gatilho_margem}, "unlocked": liberado,
+        "base": base, "multiplier": mult, "pillarsSum": round(soma, 4), "pillars": pilares,
+        "prize": round(base * mult * soma, 2) if liberado else 0.0,
+        "prizeAt100": round(base * 1.0 * soma, 2) if gatilho_margem else 0.0,
+        "team": equipe, "strategic": estr,
+        "unitGoal": premio_meta_unidade(conn, cid, comp, unidade, dados),
+    }
+
+
+def _premio_unidade_do_usuario(conn: sqlite3.Connection, user: Any, pedida: str) -> tuple[str | None, str | None]:
+    permitidas = crm_allowed_units_for_user(conn, user)
+    pedida = normalize_unit(pedida) if pedida else ""
+    if permitidas is None:
+        return (pedida or None), (None if pedida else "Escolha a unidade.")
+    perm = [normalize_unit(u) for u in permitidas]
+    if pedida:
+        return (pedida, None) if pedida in perm else (None, "Unidade fora do seu acesso.")
+    return (perm[0], None) if len(perm) == 1 else (None, "Escolha a unidade.")
 
 
 # ─── Ver como outra pessoa (diretoria) ──────────────────────────────────────
@@ -33738,6 +33976,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 payload = self._read_json()
                 with closing(get_connection()) as conn:
                     codigo, corpo = rota_pesquisa(conn, user, "POST", path, payload)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
+            if path == "/api/crm/premio/estrategicos":
+                user = self._require_auth()
+                if not user:
+                    return
+                payload = self._read_json()
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_premio(conn, user, "POST", path, payload)
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return

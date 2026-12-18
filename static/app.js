@@ -683,7 +683,7 @@ function allowedTabsForUser(user) {
   let base = allowedTabsForUserPerfil(user);
   // Layout 2027: o cadastro do Reforço do dia é do gerente (e da diretoria na prévia)
   if (layout2027Ativo() && !roleIsSeller() && !base.includes("crm-reforco")) base = [...base, "crm-reforco"];
-  if (crmV2() && roleIsSeller() && !base.includes("v2-premio")) base = [...base, "v2-premio"];
+  if (crmV2() && !base.includes("v2-premio")) base = [...base, "v2-premio"];
   return ["Diretor", "Administrador", "Admin"].includes(user.role) ? ["diretoria", ...base] : base;
 }
 
@@ -6359,6 +6359,10 @@ async function refreshCurrentTab() {
     if (state.premio) state.premio.data = null;
     promises.push(premioLoad());
   }
+  if ((tab === "crm-agenda" || tab === "v2-premio") && crmV2() && !roleIsSeller()) {
+    if (state.premioGer) state.premioGer.data = null;
+    promises.push(premioGerLoad());
+  }
   if (tab === "mkt-acoes") {
     if (state.mkt) state.mkt.data = null;
     promises.push(mktLoad());
@@ -9307,6 +9311,7 @@ function crmAgendaView() {
   }
 
   // Visão gerente/admin — painel estratégico
+  if (crmV2()) return v2RitoGerenteHtml();
   const ta = state.crm.teamActivity;
   const taLoading = !ta;
   const taSellers = ta?.sellers || [];
@@ -23045,7 +23050,7 @@ function topbarTitle() {
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
     "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
-    "v2-premio":      { title: "Minha Premiação",         description: "Regra 2027: 3 chaves, faixa de venda e degrau das ligações — e como cada número é calculado." },
+    "v2-premio":      { title: "Minha Premiação",         description: "Regra 2027 — quanto você leva no ritmo de hoje e como cada número é calculado." },
     "mkt-acoes":      { title: "Ações de Marketing",      description: "Reunião mensal do Marketing com cada gerente e as ações da unidade, com evidência e resultado." },
     "crm-reforco":    { title: "Reforço do dia",          description: "Produtos e campanha que a equipe oferece hoje em todo contato." },
   };
@@ -23510,7 +23515,7 @@ function dashboardView() {
       </div>
     </div>
   ` : "";
-  const filterBar = TELAS_SEM_COMPETENCIA.includes(state.activeTab) ? "" : (sellerRole || isCrmTab ? sellerFilterBar : `
+  const filterBar = crmV2() ? "" : TELAS_SEM_COMPETENCIA.includes(state.activeTab) ? "" : (sellerRole || isCrmTab ? sellerFilterBar : `
     <div class="form-card" style="padding:12px 18px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <span style="font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap">COMPETÊNCIA</span>
@@ -23589,6 +23594,7 @@ function dashboardView() {
             <div>
               <h2>${escapeHtml(title)} ${selo_dados_ate()}</h2>
               <p>${escapeHtml(description)}</p>
+              ${crmV2() ? v2FiltroHtml() : ""}
             </div>
             ${topbarActions()}
           </div>
@@ -26270,6 +26276,8 @@ function l27GruposObrigatorios(tem) {
     grupos = [
       ["MEC · Ritos do gerente", [
         { id: "crm-agenda", title: "Rito diário", desc: "Conferir e reforçar", icon: "📅" },
+        { id: "v2-premio", title: "Minha Premiação", desc: "Regra 2027", icon: "🏆",
+          tag: crmV2() && state.premioGer?.data ? currency(state.premioGer.data.prize).replace(",00", "") : "" },
         { id: "crm-reforco", title: "Reforço do dia", desc: "Produto e campanha", icon: "📣",
           tag: reforco ? (reforco.current ? "publicado" : "pendente") : "" },
         { id: "reunioes", title: "Reunião semanal", desc: "30 min, ata no CRM", icon: "🗓️", badge: state.meetings?.pendingCount || 0 },
@@ -27215,13 +27223,14 @@ function v2PremiacaoCardHtml(d, completo = false) {
       <div class="v2-chaves">${d.keys.map(v2Chave).join("")}</div>
       ${completo ? `
         <div class="v2-metodo">
-          <b>Como é calculado</b>
+          <b>Como funciona, em poucas palavras</b>
           <ul>
-            <li>Vendas: durante o mês vale a projeção do mês no ritmo atual; no fechamento, o realizado. Gatilho de 95% da meta.</li>
-            <li>Faixa do prêmio pela venda líquida: abaixo de R$ 160 mil = R$ 200; até R$ 310 mil = R$ 400; acima = R$ 550.</li>
-            <li>Positivados: clientes da sua carteira (${escapeHtml(d.method.carteira)}) que compraram no mês. Meta: ${escapeHtml(d.method.metaPositivacao)}.</li>
-            <li>Ligações ativas válidas: só ligação feita por você em que conversou com o cliente. "Não atendeu", "pediu retorno", receptivas e WhatsApp não contam. Meta: ${escapeHtml(d.method.metaLigacoes)}.</li>
-            <li>Valor = faixa × degrau de 10% das ligações (68% paga 60%), com teto de 100%. Abaixo de 50% das ligações não há prêmio. A premiação de fornecedor segue o mesmo degrau.</li>
+            <li><b>Para ganhar, abra as 3 chaves:</b> vender pelo menos 95% da meta, positivar a sua meta de clientes e fazer pelo menos metade das ligações.</li>
+            <li><b>Vendas:</b> durante o mês vale a previsão de quanto você vai fechar no ritmo de hoje. No fim do mês, vale o que vendeu.</li>
+            <li><b>Quanto vale:</b> quem vende menos de R$ 160 mil ganha até R$ 200; até R$ 310 mil, até R$ 400; acima disso, até R$ 550.</li>
+            <li><b>Positivados:</b> clientes da sua carteira que compraram no mês. Sua meta este mês: ${escapeHtml(String((d.keys.find((k) => k.id === "positivacao") || {}).goal || ""))}.</li>
+            <li><b>Ligações:</b> só conta ligação que você fez e em que falou com o cliente. Não atendeu, pediu retorno, cliente que ligou e WhatsApp não contam. Meta: ${escapeHtml(d.method.metaLigacoes)}.</li>
+            <li><b>A conta:</b> o prêmio é pago na mesma proporção das ligações, de 10 em 10%. Exemplo: fez 68% das ligações, leva 60% do prêmio. Abaixo de 50%, não leva. A premiação de fornecedor segue a mesma regra.</li>
           </ul>
         </div>` : ""}
     </section>`;
@@ -27311,7 +27320,295 @@ function v2MeuDiaVendedorHtml() {
 }
 
 function v2PremioView() {
+  if (!roleIsSeller()) return v2PremioGerenteView();
   const d = premioDados();
+  const blocos = [v2MetaUnidadeHtml(d?.unitGoal), v2MedalhasHtml(d)].filter(Boolean);
   return `<div class="stack">${v2PremiacaoCardHtml(d, true)}
-    <div class="v2-cols"><div style="flex:1 1 320px">${v2MetaUnidadeHtml(d?.unitGoal)}</div><div style="flex:1 1 320px">${v2MedalhasHtml(d)}</div></div></div>`;
+    <div class="v2-cols">${blocos.map((b) => `<div style="flex:1 1 320px">${b}</div>`).join("")}</div></div>`;
+}
+
+// ─── V2 · Rito diário do gerente e premiação do gerente (regra 2027) ────────
+function premioGerState() {
+  if (!state.premioGer) state.premioGer = { data: null, carregando: false, erro: "", unit: "", busca: "", resultados: [], buscaErro: "" };
+  return state.premioGer;
+}
+
+async function premioGerLoad() {
+  const p = premioGerState();
+  if (p.carregando) return;
+  const diretoria = !roleIsManager();
+  if (diretoria && !p.unit) p.unit = state.crm?.missionUnit || (state.options?.units || [])[0] || "";
+  p.carregando = true;
+  try {
+    p.data = await api(`/api/crm/premio/gerente${p.unit ? `?unit=${encodeURIComponent(p.unit)}` : ""}`);
+    p.erro = "";
+  } catch (e) {
+    p.erro = e.message;
+  } finally {
+    p.carregando = false;
+  }
+  requestRender();
+}
+
+function premioGerDados() {
+  const p = premioGerState();
+  if (!p.data && !p.carregando && !p.erro) premioGerLoad();
+  return p.data;
+}
+
+function premioGerTrocarUnidade(u) {
+  const p = premioGerState();
+  p.unit = u; p.data = null; p.erro = "";
+  premioGerLoad();
+}
+
+function v2PilarHtml(p) {
+  const n = Math.round(p.score * 100);
+  const cls = n >= 100 ? "ok" : n > 0 ? "meio" : "zero";
+  return `
+    <div class="v2-pilar ${cls}">
+      <div class="v2-pilar-top"><span>${escapeHtml(p.label)}</span><span class="v2-peso">${p.weight}%</span></div>
+      <div class="v2-pilar-val">${n}%</div>
+      <div class="v2-bar"><div style="width:${Math.min(100, n)}%"></div></div>
+      <div class="v2-pilar-det">${escapeHtml(p.detail)}</div>
+    </div>`;
+}
+
+function v2PremioGerenteHtml(d, completo = false) {
+  if (!d) {
+    const p = premioGerState();
+    return `<section class="v2-premio"><div class="v2-premio-eyebrow">MINHA PREMIAÇÃO</div>
+      <div style="margin-top:6px;color:#b7cfdc">${p.erro ? escapeHtml(p.erro) : "Calculando…"}</div></section>`;
+  }
+  const mes = competenceLabel(d.competence);
+  const multTxt = d.multiplier ? `${Math.round(d.multiplier * 100)}%` : "0%";
+  const mk = d.markup != null ? d.markup.toFixed(2).replace(".", ",") : "—";
+  const gatilhos = `
+    <span class="v2-chip ${d.gates.sales ? "ok" : "warn"}">Unidade ${Math.round(d.sales.pct)}% ${d.closed ? "" : "na projeção"} ${d.gates.sales ? "✓" : "· precisa 95%"}</span>
+    <span class="v2-chip ${d.gates.margin ? "ok" : "warn"}">Markup ${mk} ${d.gates.margin ? "✓" : "· precisa 1,47"}</span>`;
+  const titulo = d.unlocked ? `No ritmo de hoje: ${currency(d.prize)}` : "Gatilho ainda não destravado";
+  const frase = d.unlocked
+    ? `Batendo 100% da meta da unidade, vai para <b>${currency(d.prizeAt100)}</b>; com 110%, <b>${currency(d.prizeAt100 * 1.5)}</b>.`
+    : `Destravando os dois gatilhos, com os pilares de hoje: <b>${currency(d.prizeAt100 || d.base * d.pillarsSum)}</b> com 100% da meta.`;
+  return `
+    <section class="v2-premio" aria-label="Minha premiação">
+      <div class="v2-premio-top">
+        <div>
+          <div class="v2-premio-eyebrow">MINHA PREMIAÇÃO · ${escapeHtml(d.unit)} · ${escapeHtml(mes.toUpperCase())}${d.simulation ? " · SIMULAÇÃO COM A REGRA 2027" : ""}</div>
+          <h2>${titulo}</h2>
+          <div class="v2-premio-frase">${frase}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${gatilhos}</div>
+        </div>
+        <div class="v2-premio-faixa">
+          <div class="text-small">Base da unidade</div>
+          <div class="v2-premio-faixa-val">${currency(d.base)}</div>
+          <div class="text-small">multiplicador hoje: ${multTxt} · pilares: ${Math.round(d.pillarsSum * 100)}%</div>
+        </div>
+      </div>
+      <div class="v2-pilares">${d.pillars.map(v2PilarHtml).join("")}</div>
+      ${completo ? `
+        <div class="v2-metodo">
+          <b>Como funciona, em poucas palavras</b>
+          <ul>
+            <li>Primeiro, duas portas precisam abrir: a unidade chegar a 95% da meta (durante o mês vale a projeção) e o markup ficar em 1,47 ou mais.</li>
+            <li>Portas abertas, o prêmio é: <b>base × multiplicador × pilares</b>.</li>
+            <li>A base depende do tamanho da unidade: até R$ 900 mil = R$ 1.000; até R$ 1,7 mi = R$ 1.200; até R$ 2,3 mi = R$ 1.400; acima = R$ 1.700.</li>
+            <li>O multiplicador vem da meta: 95% a 99% = metade; 100% a 109% = inteiro; 110% ou mais = uma vez e meia.</li>
+            <li>Os pilares somam até 100%: margem 50%, ligações da equipe 15%, positivação da equipe 15%, ritos 10% (reunião semanal e feedback do mês) e contatos estratégicos 10% (seus contatos com os até 20 clientes da sua lista).</li>
+          </ul>
+        </div>` : ""}
+    </section>`;
+}
+
+function v2EquipeTabelaHtml(d) {
+  if (!d) return "";
+  if (!d.team.length) return `<div class="text-small">Nenhum vendedor com venda nesta unidade no mês.</div>`;
+  const cor = (ok, meio) => ok ? "v2-ok" : meio ? "v2-meio" : "v2-ruim";
+  const linhas = d.team.map((e) => {
+    const chaves = ["vendas", "positivacao", "ligacoes"].map((k) => `<span class="v2-key ${e.keys[k] ? "on" : ""}" title="${k}"></span>`).join("");
+    return `
+      <tr>
+        <td><a href="#" class="v2-nome" title="Abrir os números do vendedor" onclick="event.preventDefault(); l27AbrirNumerosVendedor('${jsAttr(e.seller)}')">${escapeHtml(e.seller)}</a></td>
+        <td class="${e.yesterday == null ? "" : cor(e.yesterday >= e.dailyGoal, e.yesterday > 0)}">${e.yesterday == null ? "—" : `${e.yesterday} / ${e.dailyGoal}`}</td>
+        <td class="${cor(e.calls >= e.callsGoal, e.callsPct >= 50)}">${e.calls} / ${e.callsGoal}</td>
+        <td class="${cor(e.positive >= e.positiveGoal, e.positive >= e.positiveGoal * 0.8)}">${e.positive} / ${e.positiveGoal}</td>
+        <td class="${cor(e.salesPct >= 100, e.salesPct >= 95)}">${Math.round(e.salesPct)}%</td>
+        <td><span class="v2-keys">${chaves}</span> <span class="text-small">${e.unlocked}/3</span></td>
+      </tr>`;
+  }).join("");
+  return `
+    <div class="table-wrap"><table class="v2-tabela">
+      <thead><tr><th>Vendedor</th><th>Ontem</th><th>Ligações no mês</th><th>Positivados</th><th>Vendas</th><th>Chaves</th></tr></thead>
+      <tbody>${linhas}</tbody>
+    </table></div>
+    <div class="text-small" style="margin-top:6px">Ontem e no mês: ligações ativas em que o vendedor conversou com o cliente. Vendas pela projeção do mês. Ficou abaixo da meta do dia ontem: sentar junto no bloco ativo de hoje. Clique no nome para ver os números.</div>`;
+}
+
+let estrategicosTimer = null;
+function estrategicosBuscar(valor) {
+  const p = premioGerState();
+  p.busca = valor;
+  clearTimeout(estrategicosTimer);
+  estrategicosTimer = setTimeout(async () => {
+    if (String(valor).trim().length < 2) { p.resultados = []; estrategicosPintar(); return; }
+    try {
+      const unit = p.data?.unit || p.unit || "";
+      const d = await api(`/api/crm/clients?page=1&pageSize=8&search=${encodeURIComponent(valor)}${unit && !roleIsManager() ? `&unit=${encodeURIComponent(unit)}` : ""}`);
+      if (p.busca !== valor) return;
+      p.resultados = d.rows || [];
+      p.buscaErro = "";
+    } catch (e) {
+      p.resultados = []; p.buscaErro = e.message;
+    }
+    estrategicosPintar();
+  }, 300);
+}
+
+function estrategicosResultadosHtml() {
+  const p = premioGerState();
+  if (p.buscaErro) return `<div class="message error">${escapeHtml(p.buscaErro)}</div>`;
+  if (String(p.busca || "").trim().length < 2) return "";
+  if (!p.resultados.length) return `<div class="text-small">Nenhum cliente encontrado.</div>`;
+  const ja = new Set((p.data?.strategic?.items || []).map((i) => i.clientKey));
+  return p.resultados.map((c) => `
+    <div class="v2-linha" style="padding:6px 10px">
+      <div class="v2-linha-txt"><b>${escapeHtml(c.clientName)}</b> <span class="text-small">${escapeHtml(c.clientKey)}</span></div>
+      ${ja.has(c.clientKey) ? `<span class="v2-chip ok">na lista</span>`
+        : `<button class="btn btn-sm btn-primary" onclick="estrategicosSalvar('${jsAttr(c.clientKey)}','${jsAttr(c.clientName)}',false)">Incluir</button>`}
+    </div>`).join("");
+}
+
+function estrategicosPintar() {
+  const el = document.getElementById("v2-estr-res");
+  if (el) el.innerHTML = estrategicosResultadosHtml();
+}
+
+async function estrategicosSalvar(clientKey, clientName, remover) {
+  const p = premioGerState();
+  try {
+    const r = await api("/api/crm/premio/estrategicos", {
+      method: "POST",
+      body: JSON.stringify({ clientKey, clientName, remove: remover, unit: p.data?.unit || p.unit || "" }),
+    });
+    if (p.data) {
+      p.data.strategic = r;
+      const pil = p.data.pillars.find((x) => x.id === "estrategicos");
+      if (pil) { pil.score = r.score; pil.detail = `${r.done} de ${r.goal} contatados`; }
+    }
+    p.busca = ""; p.resultados = [];
+    requestRender();
+  } catch (e) {
+    addMessage("error", e.message);
+  }
+}
+
+function v2EstrategicosHtml(d) {
+  if (!d) return "";
+  const s = d.strategic;
+  const p = premioGerState();
+  const cheio = s.items.length >= s.goal;
+  return `
+    <section class="v2-side" aria-label="Contatos estratégicos">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0;font-size:16px">Contatos estratégicos</h3>
+        <span class="v2-chip ${s.done >= s.goal ? "ok" : "warn"}">${s.done} de ${s.goal}</span>
+      </div>
+      <div class="text-small">Sua lista do mês, com até ${s.goal} clientes. Vale quando <b>você</b> registra ligação ou visita com o cliente.</div>
+      ${s.items.length ? s.items.map((i) => `
+        <div class="v2-estr">
+          <span>${i.contactedAt ? "✅" : "⬜"} ${escapeHtml(i.clientName)}</span>
+          <span style="display:flex;gap:4px">
+            ${!i.contactedAt ? `<button class="v2-mini" onclick="prefillInteractionFromAgenda('${jsAttr(i.clientKey)}')">Registrar</button>` : `<span class="text-small">${escapeHtml(i.contactedAt.split("-").reverse().slice(0, 2).join("/"))}</span>`}
+            <button class="v2-mini" title="Tirar da lista" onclick="estrategicosSalvar('${jsAttr(i.clientKey)}','',true)">✕</button>
+          </span>
+        </div>`).join("") : `<div class="text-small"><i>Lista vazia: escolha os clientes que você vai atender pessoalmente este mês.</i></div>`}
+      ${cheio ? "" : `
+        <input type="search" placeholder="Incluir cliente: nome ou código…" value="${escapeHtml(p.busca || "")}"
+               oninput="estrategicosBuscar(this.value)" style="width:100%;margin-top:6px">
+        <div id="v2-estr-res" style="display:flex;flex-direction:column;gap:4px">${estrategicosResultadosHtml()}</div>`}
+    </section>`;
+}
+
+function v2RitoGerenteHtml() {
+  const d = premioGerDados();
+  const p = premioGerState();
+  const r = reforcoState();
+  if (!r.data && !r.carregando && !r.erro) reforcoLoad();
+  const c = r.data?.current;
+  const seletor = !roleIsManager() ? `
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="text-small"><b>Unidade</b></span>
+      <select onchange="premioGerTrocarUnidade(this.value)">
+        ${(state.options?.units || []).map((u) => `<option ${(d?.unit || p.unit) === u ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+      </select>
+    </div>` : "";
+  return `
+    <div class="stack v2-meudia">
+      ${seletor}
+      ${v2PremioGerenteHtml(d)}
+      <div class="v2-cols">
+        <section class="v2-hoje" aria-label="Equipe">
+          <h3 style="margin:0">Equipe hoje — conferir e reforçar</h3>
+          ${d ? v2EquipeTabelaHtml(d) : `<div class="text-small">Carregando…</div>`}
+          <div class="v2-atalhos">
+            <button class="v2-atalho" onclick="switchTab('crm-clientes')"><b>Carteiras</b><span>clientes sem compra no mês</span></button>
+            <button class="v2-atalho" onclick="switchTab('sem-vendedor')"><b>PJ sem vendedor</b><span>distribuir para quem vai atender</span></button>
+            <button class="v2-atalho ${c ? "" : "pend"}" onclick="switchTab('crm-reforco')"><b>Reforço do dia</b>
+              <span>${c ? `publicado · visto por ${c.views || 0} de ${r.data.teamSize || 0}` : "ainda não publicado hoje"}</span></button>
+          </div>
+        </section>
+        <aside class="v2-aside">
+          ${v2MetaUnidadeHtml(d?.unitGoal)}
+          ${v2EstrategicosHtml(d)}
+        </aside>
+      </div>
+      <details class="v2-mais"><summary>Placar de ontem (largada das 8h30) e cotações</summary>${mecPainelGestorHtml()}</details>
+      <details class="v2-mais"><summary>Clientes em risco: cliente grande em queda e cobertura falha</summary>${managerRiskBlocks() || `<div class="text-small" style="padding:8px">Carregando…</div>`}</details>
+      <details class="v2-mais"><summary>Recompra vencida e mix por vendedor</summary>${oportunidadesRecompraBloco()}${mixOportunidadesBloco()}</details>
+    </div>`;
+}
+
+function v2PremioGerenteView() {
+  const d = premioGerDados();
+  return `<div class="stack">${v2PremioGerenteHtml(d, true)}
+    <div class="v2-cols"><div style="flex:1 1 320px">${v2MetaUnidadeHtml(d?.unitGoal)}</div><div style="flex:1 1 320px">${v2EstrategicosHtml(d)}</div></div></div>`;
+}
+
+
+// ─── V2 · filtro compacto de período/unidade ────────────────────────────────
+// Só nas telas de análise que leem o filtro geral. Nas outras ele não muda
+// nada (ou a tela tem seletor próprio) e só confundia. Aplica ao trocar.
+const V2_TELAS_COM_FILTRO = ["executivo", "vendedores", "unidades", "marcas", "devolucoes",
+                             "clientes", "cidades", "descontos", "calendario"];
+
+function v2FiltroTrocar(campo, valor) {
+  if (campo === "competence") state.filters.competenceStart = state.filters.competenceEnd = valor;
+  else state.filters[campo] = valor;
+  if (campo === "unit") state.filters.seller = "";
+  applyMainFilters();
+}
+
+function v2FiltroHtml() {
+  if (!V2_TELAS_COM_FILTRO.includes(state.activeTab)) return "";
+  const dis = state.ui.loading.filters ? "disabled" : "";
+  const mesSel = `
+    <label class="v2-filtro-item"><span>Mês</span>
+      <select onchange="v2FiltroTrocar('competence', this.value)" ${dis}>
+        ${(state.options.competences || []).map((c) => `<option value="${escapeHtml(c)}" ${state.filters.competenceEnd === c ? "selected" : ""}>${escapeHtml(competenceLabel(c))}</option>`).join("")}
+      </select></label>`;
+  const unidades = state.options.units || [];
+  const unidadeSel = !roleIsSeller() && !roleIsManager() && unidades.length > 1 ? `
+    <label class="v2-filtro-item"><span>Unidade</span>
+      <select onchange="v2FiltroTrocar('unit', this.value)" ${dis}>
+        <option value="">Todas</option>
+        ${unidades.map((u) => `<option value="${escapeHtml(u)}" ${state.filters.unit === u ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+      </select></label>` : "";
+  const vendedorSel = !roleIsSeller() ? `
+    <label class="v2-filtro-item"><span>Vendedor</span>
+      <select onchange="v2FiltroTrocar('seller', this.value)" ${dis}>
+        <option value="">Todos</option>
+        ${(state.options.sellers || []).map((v) => `<option value="${escapeHtml(v)}" ${state.filters.seller === v ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+      </select></label>` : "";
+  return `<div class="v2-filtro">${mesSel}${unidadeSel}${vendedorSel}
+    ${state.ui.loading.filters ? '<span class="text-small" style="color:var(--accent);font-weight:600">Buscando…</span>' : ""}</div>`;
 }
