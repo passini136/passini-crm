@@ -683,6 +683,7 @@ function allowedTabsForUser(user) {
   let base = allowedTabsForUserPerfil(user);
   // Layout 2027: o cadastro do Reforço do dia é do gerente (e da diretoria na prévia)
   if (layout2027Ativo() && !roleIsSeller() && !base.includes("crm-reforco")) base = [...base, "crm-reforco"];
+  if (crmV2() && roleIsSeller() && !base.includes("v2-premio")) base = [...base, "v2-premio"];
   return ["Diretor", "Administrador", "Admin"].includes(user.role) ? ["diretoria", ...base] : base;
 }
 
@@ -6354,6 +6355,10 @@ async function refreshCurrentTab() {
   if (tab === "crm-cotacoes") {
     promises.push(cotLoad());
   }
+  if ((tab === "crm-agenda" || tab === "v2-premio") && crmV2() && roleIsSeller()) {
+    if (state.premio) state.premio.data = null;
+    promises.push(premioLoad());
+  }
   if (tab === "mkt-acoes") {
     if (state.mkt) state.mkt.data = null;
     promises.push(mktLoad());
@@ -9233,6 +9238,7 @@ function crmAgendaView() {
     `;
   }
 
+  if (roleIsSeller() && crmV2()) return v2MeuDiaVendedorHtml();
   if (roleIsSeller()) {
     return `
       <div class="stack">
@@ -23039,6 +23045,7 @@ function topbarTitle() {
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
     "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
+    "v2-premio":      { title: "Minha Premiação",         description: "Regra 2027: 3 chaves, faixa de venda e degrau das ligações — e como cada número é calculado." },
     "mkt-acoes":      { title: "Ações de Marketing",      description: "Reunião mensal do Marketing com cada gerente e as ações da unidade, com evidência e resultado." },
     "crm-reforco":    { title: "Reforço do dia",          description: "Produtos e campanha que a equipe oferece hoje em todo contato." },
   };
@@ -23489,7 +23496,7 @@ function dashboardView() {
   // com o mês.
   const TELAS_SEM_COMPETENCIA = ["diretoria", "contatos", "reunioes", "visitas", "prospeccao",
                                  "administracao", "acessos", "importacoes",
-                                 "meu-placar", "placar-equipe", "metas-vendedor", "mkt-acoes", "crm-reforco"];
+                                 "meu-placar", "placar-equipe", "metas-vendedor", "mkt-acoes", "crm-reforco", "v2-premio"];
   // O vendedor não escolhe unidade nem vendedor (o escopo já força os dele),
   // mas precisa trocar de mês para acompanhar o próprio histórico.
   const sellerFilterBar = sellerRole && !isCrmTab ? `
@@ -23594,6 +23601,7 @@ function dashboardView() {
           ${state.activeTab === "crm-cotacoes"  ? cotacoesView()       : ""}
           ${state.activeTab === "crm-reforco"   ? reforcoView()        : ""}
           ${state.activeTab === "mkt-acoes"     ? mktView()            : ""}
+          ${state.activeTab === "v2-premio"     ? v2PremioView()       : ""}
           ${state.activeTab === "biblioteca"    ? bibliotecaView()     : ""}
           ${state.activeTab === "novidades"     ? novidadesView()      : ""}
           ${state.activeTab === "atividade"     ? atividadeView()      : ""}
@@ -26243,13 +26251,15 @@ function l27GruposObrigatorios(tem) {
   if (l27ModoVendedor()) {
     grupos = [
       ["MEC · Meu Dia", [
-        { id: "crm-agenda", title: "Meu Dia", desc: "Contatos e retornos de hoje", icon: "📅",
-          tag: mec ? `${mec.activeDone} de ${mec.goal}` : "" },
+        { id: "crm-agenda", title: "Meu Dia", desc: "Ligações e retornos de hoje", icon: "📅",
+          tag: (() => { const pd = premioState().data; if (!pd) return ""; const c = pd.keys.find((k) => k.id === "ligacoes"); return `${c.value}/${c.goal}`; })() },
         { id: "crm-cotacoes", title: "Cotações", desc: "Venda ou motivo", icon: "🧾",
           badge: state.cotacoes?.data?.pendingCount || 0 },
         { id: "crm-clientes", title: "Minha Carteira", desc: "Clientes e status", icon: "👥",
-          tag: state.dashboard ? `${number(resumo.distinctClients || 0)} de ${L27_META_POSITIVADOS}` : "" },
+          tag: premioState().data ? (() => { const c = premioState().data.keys.find((k) => k.id === "positivacao"); return `${c.value}/${c.goal}`; })() : "" },
         { id: "executivo", title: "Meus Números", desc: "Meta, venda, projeção, mix", icon: "📊" },
+        { id: "v2-premio", title: "Minha Premiação", desc: "Regra 2027", icon: "🏆",
+          tag: premioState().data ? currency(premioState().data.potential).replace(",00", "") : "" },
       ]],
       ["Ritos", [
         { id: "reunioes", title: "Reunião semanal", desc: "Ata e ciência", icon: "🗓️", badge: state.meetings?.pendingCount || 0 },
@@ -26291,6 +26301,7 @@ const L27_SVG = (() => {
     "crm-reforco": '<path d="M3 10v4h4l7 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/>',
     "mkt-acoes": '<path d="M12 2l3 7h7l-5.5 4 2 7-6.5-4.5L5.5 20l2-7L2 9h7z"/>',
     "sem-vendedor": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    "v2-premio": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "meu-placar": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "placar-equipe": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "crm-tarefas": '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
@@ -26510,7 +26521,7 @@ function l27Titulo() {
   if (!layout2027Ativo()) return null;
   if (state.activeTab === "crm-agenda") {
     return roleIsSeller()
-      ? { title: "Meu Dia", description: "Contatos ativos, cotações e retornos — fila → registrar → próximo passo." }
+      ? { title: "Meu Dia", description: "Ligações, cotações e retornos — fila → registrar → próximo passo." }
       : { title: "Rito diário", description: "Conferir no CRM e reforçar com a equipe." };
   }
   if (state.activeTab === "executivo") {
@@ -27119,4 +27130,188 @@ function reforcoUsarAcao(id) {
   if (!a || !r.form) return;
   r.form.campaign = a.title;
   requestRender();
+}
+
+// ─── V2 · Meu Dia do vendedor e Minha Premiação (regra 2027) ────────────────
+function premioState() {
+  if (!state.premio) state.premio = { data: null, carregando: false, erro: "" };
+  return state.premio;
+}
+
+async function premioLoad() {
+  const p = premioState();
+  if (p.carregando) return;
+  p.carregando = true;
+  try {
+    p.data = await api("/api/crm/premio/vendedor");
+    p.erro = "";
+  } catch (e) {
+    p.erro = e.message;
+  } finally {
+    p.carregando = false;
+  }
+  requestRender();
+}
+
+function premioDados() {
+  if (!crmV2() || !roleIsSeller()) return null;
+  const p = premioState();
+  if (!p.data && !p.carregando && !p.erro) premioLoad();
+  return p.data;
+}
+
+function v2Chave(c) {
+  const ok = c.ok;
+  let valor, meta, chip;
+  if (c.id === "vendas") {
+    valor = `${Math.round(c.value)}%`;
+    meta = c.hasGoal ? c.detail : "sem meta cadastrada no mês";
+    chip = ok ? "✓ no ritmo" : "abaixo de 95%";
+  } else if (c.id === "positivacao") {
+    valor = number(c.value);
+    meta = `sua meta: ${c.goal}${c.missing ? ` · faltam ${c.missing}` : ""}`;
+    chip = ok ? "✓ destravada" : `faltam ${c.missing}`;
+  } else {
+    valor = `${c.value} de ${c.goal}`;
+    meta = `${Math.round(c.pct)}% → ${c.step ? `paga o degrau de ${c.step}%` : "abaixo de 50% não paga"}`;
+    chip = ok ? "✓ acima de 50%" : "abaixo de 50%";
+  }
+  return `
+    <div class="v2-chave ${ok ? "ok" : "pend"}">
+      <div class="v2-chave-top"><span>${escapeHtml(c.label)}</span><span class="v2-chip ${ok ? "ok" : "warn"}">${chip}</span></div>
+      <div class="v2-chave-val">${valor}</div>
+      <div class="v2-chave-meta">${escapeHtml(meta)}</div>
+    </div>`;
+}
+
+function v2PremiacaoCardHtml(d, completo = false) {
+  if (!d) {
+    const p = premioState();
+    return `<section class="v2-premio"><div class="v2-premio-eyebrow">MINHA PREMIAÇÃO</div>
+      <div style="margin-top:6px;color:#b7cfdc">${p.erro ? escapeHtml(p.erro) : "Calculando…"}</div></section>`;
+  }
+  const mes = competenceLabel(d.competence);
+  const falta = 3 - d.unlocked;
+  const titulo = falta === 0 ? "As 3 chaves estão destravadas" : `Falta destravar ${falta} chave${falta > 1 ? "s" : ""}`;
+  const lev = currency(d.potential);
+  const frase = d.potential > 0
+    ? (falta === 0 ? `No ritmo de hoje você leva <b>${lev}</b> (${currency(d.tierPrize)} × degrau de ${Math.round(d.step * 100)}% das ligações).`
+                   : `Destravando ${falta === 1 ? "a chave que falta" : "as chaves que faltam"}, no ritmo de hoje você leva <b>${lev}</b> (${currency(d.tierPrize)} × ${Math.round(d.step * 100)}%).`)
+    : "Faça 50% da meta de ligações para começar a valer prêmio.";
+  return `
+    <section class="v2-premio" aria-label="Minha premiação">
+      <div class="v2-premio-top">
+        <div>
+          <div class="v2-premio-eyebrow">MINHA PREMIAÇÃO · ${escapeHtml(mes.toUpperCase())}${d.simulation ? " · SIMULAÇÃO COM A REGRA 2027" : ""}${d.closed ? " · MÊS FECHADO" : ""}</div>
+          <h2>${titulo}</h2>
+          <div class="v2-premio-frase">${frase}</div>
+        </div>
+        <div class="v2-premio-faixa">
+          <div class="text-small">Faixa ${d.closed ? "do mês" : "atual"}</div>
+          <div class="v2-premio-faixa-val">${currency(d.tierPrize)}</div>
+          <div class="text-small">${d.closed ? "venda" : "projeção"} ${currency(d.tierBase)}${d.nextTierMissing ? ` · faltam ${currency(d.nextTierMissing)} para ${currency(d.nextTierPrize)}` : ""}</div>
+        </div>
+      </div>
+      <div class="v2-chaves">${d.keys.map(v2Chave).join("")}</div>
+      ${completo ? `
+        <div class="v2-metodo">
+          <b>Como é calculado</b>
+          <ul>
+            <li>Vendas: durante o mês vale a projeção do mês no ritmo atual; no fechamento, o realizado. Gatilho de 95% da meta.</li>
+            <li>Faixa do prêmio pela venda líquida: abaixo de R$ 160 mil = R$ 200; até R$ 310 mil = R$ 400; acima = R$ 550.</li>
+            <li>Positivados: clientes da sua carteira (${escapeHtml(d.method.carteira)}) que compraram no mês. Meta: ${escapeHtml(d.method.metaPositivacao)}.</li>
+            <li>Ligações ativas válidas: só ligação feita por você em que conversou com o cliente. "Não atendeu", "pediu retorno", receptivas e WhatsApp não contam. Meta: ${escapeHtml(d.method.metaLigacoes)}.</li>
+            <li>Valor = faixa × degrau de 10% das ligações (68% paga 60%), com teto de 100%. Abaixo de 50% das ligações não há prêmio. A premiação de fornecedor segue o mesmo degrau.</li>
+          </ul>
+        </div>` : ""}
+    </section>`;
+}
+
+function v2MetaUnidadeHtml(u) {
+  if (!u) return "";
+  return `
+    <section class="v2-side" aria-label="Meta da unidade">
+      <div class="v2-eyebrow" style="color:#1e7d5f">META DA UNIDADE · ${escapeHtml(u.unit)}</div>
+      <div class="v2-big">${Math.round(u.pct)}% <span class="text-small">${u.closed ? "realizado" : "projeção"}</span></div>
+      <div class="v2-bar"><div style="width:${Math.min(100, u.pct)}%"></div></div>
+      <div class="text-small">${u.hit ? `Meta batida: cada um da unidade ganha <b>${currency(u.perPerson)}</b>.`
+        : `${u.closed ? "Ficaram faltando" : "No ritmo, faltam"} <b>${currency(u.missing)}</b> para ${u.people ? `as ${u.people} pessoas da unidade` : "cada um da unidade"} ganhar${u.people ? "em" : ""} <b>${currency(u.perPerson)}</b>${u.people ? " cada" : ""}.`}</div>
+    </section>`;
+}
+
+function v2MedalhasHtml(d) {
+  if (!d) return "";
+  return `
+    <section class="v2-side" aria-label="Medalhas">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0;font-size:16px">Medalhas de ${escapeHtml(competenceLabel(d.competence))}</h3>
+        ${d.streak ? `<span class="v2-chip ok">${d.streak} dia${d.streak > 1 ? "s" : ""} seguido${d.streak > 1 ? "s" : ""} na meta</span>` : ""}
+      </div>
+      <div class="v2-medalhas">${d.medals.map((m) => `
+        <div class="v2-medalha ${m.won ? "on" : ""}"><span>${escapeHtml(m.badge)}</span><div>${escapeHtml(m.label)}</div></div>`).join("")}
+      </div>
+      <div class="text-small">Meta do dia: ${d.dailyCallGoal} ${d.dailyCallGoal > 1 ? "ligações ativas válidas" : "ligação ativa válida"}.</div>
+    </section>`;
+}
+
+function v2LinhaCliente(item) {
+  const st = { INATIVO: ["bad", "inativo"], PRE_INATIVO: ["warn", "pré-inativo"] }[item.statusCode]
+    || (Number(item.currentRevenue || 0) <= 0 ? ["warn", "sem compra no mês"] : ["ok", "ativo"]);
+  const k = jsAttr(item.clientKey);
+  return `
+    <div class="v2-linha">
+      <div class="v2-linha-txt">
+        <div><b>${escapeHtml(item.clientName)}</b> <span class="v2-chip ${st[0]}">${st[1]}</span></div>
+        <div class="text-small">${escapeHtml(item.primaryReason || "")}${item.phone ? ` · ${escapeHtml(item.phone)}` : ""}</div>
+      </div>
+      <div class="v2-linha-acoes">
+        <button class="btn btn-ghost btn-sm" onclick="openCrmClient('${k}', false)">Ficha</button>
+        <button class="btn btn-primary btn-sm" onclick="prefillInteractionFromAgenda('${k}')">Registrar contato</button>
+      </div>
+    </div>`;
+}
+
+function v2MeuDiaVendedorHtml() {
+  const d = premioDados();
+  const { overdue, dueToday } = todayTaskGroups();
+  const top5 = state.crm.agenda.top5 || [];
+  const t = state.mec?.data?.today;
+  const cotAbertas = t ? Math.max(0, (t.quotesToday || 0) - (t.quotesDecided || 0)) + (t.quotesPendingOld || 0) : 0;
+  return `
+    <div class="stack v2-meudia">
+      ${v2PremiacaoCardHtml(d)}
+      <div class="v2-cols">
+        <section class="v2-hoje" aria-label="Hoje">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0">Hoje, nesta ordem</h3>
+            ${mecNoPiloto() ? mecBlocoHtml() : ""}
+          </div>
+          ${cotAbertas ? `
+            <div class="v2-alerta">
+              <div><b>${cotAbertas} cotaç${cotAbertas > 1 ? "ões" : "ão"} sem desfecho</b><div class="text-small">Retorno em até 10 minutos · venda ou motivo</div></div>
+              <button class="btn btn-sm" style="background:#f4c25f;color:#0f3044;border:none" onclick="switchTab('crm-cotacoes')">Dar retorno</button>
+            </div>` : ""}
+          ${overdue.length ? `<div class="v2-subt">RETORNOS ATRASADOS</div><div class="timeline-list">${overdue.map((r) => taskQuickRow(r, true)).join("")}</div>` : ""}
+          ${dueToday.length ? `<div class="v2-subt">RETORNOS DE HOJE</div><div class="timeline-list">${dueToday.map((r) => taskQuickRow(r, false)).join("")}</div>` : ""}
+          ${filaProspeccao()}
+          <div class="v2-subt">LIGAÇÕES DO DIA — SUA FILA</div>
+          ${rodizioAviso()}
+          ${top5.length ? top5.map(v2LinhaCliente).join("") : `<div class="text-small">Fila vazia por hoje.</div>`}
+        </section>
+        <aside class="v2-aside">
+          ${v2MetaUnidadeHtml(d?.unitGoal)}
+          ${l27ReforcoBannerHtml()}
+          ${v2MedalhasHtml(d)}
+        </aside>
+      </div>
+      <details class="v2-mais"><summary>Ações do MEC (primeira compra, crédito, Diferenciado)</summary>${mecPainelVendedorHtml()}</details>
+      <details class="v2-mais"><summary>Dinheiro na mesa — peças que a loja vende e você pode oferecer</summary>${mixOportunidadesBloco()}</details>
+      <details class="v2-mais"><summary>Quem abriu as fichas da minha carteira</summary>${faixaGestaoOlhou() || `<div class="text-small" style="padding:8px">Ninguém nos últimos 7 dias.</div>`}</details>
+    </div>`;
+}
+
+function v2PremioView() {
+  const d = premioDados();
+  return `<div class="stack">${v2PremiacaoCardHtml(d, true)}
+    <div class="v2-cols"><div style="flex:1 1 320px">${v2MetaUnidadeHtml(d?.unitGoal)}</div><div style="flex:1 1 320px">${v2MedalhasHtml(d)}</div></div></div>`;
 }

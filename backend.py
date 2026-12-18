@@ -1345,6 +1345,33 @@ def init_crm_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_mkt_actions_unit
             ON mkt_actions(company_id, unit_name, start_date, end_date);
+        -- Premiação 2027: carteira fotografada no dia 1 de cada mês (base da
+        -- positivação) e meta de positivação individual, mês a mês.
+        CREATE TABLE IF NOT EXISTS premio_carteira_fotos (
+            company_id INTEGER NOT NULL,
+            competence TEXT NOT NULL,
+            taken_at TEXT NOT NULL,
+            clients INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (company_id, competence)
+        );
+        CREATE TABLE IF NOT EXISTS premio_carteira (
+            company_id INTEGER NOT NULL,
+            competence TEXT NOT NULL,
+            person_key TEXT NOT NULL,
+            seller_name TEXT NOT NULL,
+            client_code TEXT NOT NULL,
+            PRIMARY KEY (company_id, competence, person_key, client_code)
+        );
+        CREATE TABLE IF NOT EXISTS premio_meta_positivacao (
+            company_id INTEGER NOT NULL,
+            competence TEXT NOT NULL,
+            person_key TEXT NOT NULL,
+            seller_name TEXT NOT NULL,
+            meta INTEGER NOT NULL,
+            origem TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (company_id, competence, person_key)
+        );
         -- Atalhos que cada pessoa fixou no menu principal (layout 2027).
         CREATE TABLE IF NOT EXISTS user_menu_prefs (
             user_id INTEGER PRIMARY KEY,
@@ -30802,6 +30829,344 @@ def rota_mkt(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados:
     return 404, {"error": "Rota não encontrada."}
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Premiação 2027 — vendedor (regulamento de 15/12/2026 + decisões de 18/12/2026)
+#
+# Requisitos: vendas >= 95% da meta (durante o mês, pela PROJEÇÃO; mês fechado,
+# pelo realizado) · positivados da carteira >= meta individual · ligações
+# ativas válidas >= 50% da meta. Prêmio = faixa da venda líquida (projetada
+# durante o mês) x degrau de 10% das ligações (68% paga 60%, teto 100%).
+# Ligação válida = LIGACAO, ATIVO, com conversa (não atendeu e pediu retorno
+# ficam fora). Positivados = clientes da carteira FOTOGRAFADA no dia 1 com
+# faturamento no mês (consolidado por cliente do Alfa).
+# Antes de 2027-01 a tela mostra SIMULAÇÃO com a regra nova (metas de janeiro).
+# ─────────────────────────────────────────────────────────────────────────────
+PREMIO_INICIO = "2027-01"
+PREMIO_META_LIGACOES = {"2027-01": 40, "2027-02": 50, "2027-03": 60, "2027-04": 60, "2027-05": 60, "2027-06": 60}
+PREMIO_FAIXAS_VENDEDOR = [(160000.0, 200.0), (310000.0, 400.0), (None, 550.0)]
+PREMIO_GATILHO_VENDAS = 95.0
+PREMIO_MIN_LIGACOES = 0.5
+PREMIO_POS_MIN, PREMIO_POS_MAX = 51, 80
+PREMIO_SEED_POSITIVACAO = ROOT_DIR / "seeds" / "metas_positivacao_2027-01.csv"
+PREMIO_RESULTADOS_TENTATIVA = ("NAO_ATENDEU", "PEDIU_RETORNO")
+PREMIO_UNIDADE_POR_PESSOA = 150.0
+_premio_seed_cache: dict[str, int] | None = None
+
+
+def _comp_atual() -> str:
+    h = today_in_brazil()
+    return f"{h.year:04d}-{h.month:02d}"
+
+
+def premio_meta_ligacoes_mes(comp: str) -> int:
+    if comp in PREMIO_META_LIGACOES:
+        return PREMIO_META_LIGACOES[comp]
+    if comp < PREMIO_INICIO:
+        return PREMIO_META_LIGACOES[PREMIO_INICIO]   # simulação em dezembro
+    return PREMIO_META_LIGACOES[max(PREMIO_META_LIGACOES)]
+
+
+def premio_faixa(valor: float) -> tuple[float, float | None]:
+    """(prêmio máximo, próximo limite de faixa ou None)."""
+    for limite, premio in PREMIO_FAIXAS_VENDEDOR:
+        if limite is None or valor < limite:
+            return premio, limite
+    return PREMIO_FAIXAS_VENDEDOR[-1][1], None
+
+
+def premio_degrau(pct: float) -> float:
+    if pct < PREMIO_MIN_LIGACOES:
+        return 0.0
+    return min(1.0, math.floor(pct * 10 + 1e-9) / 10)
+
+
+def fotografar_carteira(conn: sqlite3.Connection, cid: int, comp: str) -> bool:
+    """Guarda a carteira de cada vendedor na competência (uma vez por mês).
+
+    Só fotografa o mês corrente: a foto de um mês passado tirada hoje seria a
+    carteira de hoje com data errada.
+    """
+    if comp != _comp_atual() or comp < PREMIO_INICIO:
+        return False
+    if conn.execute("SELECT 1 FROM premio_carteira_fotos WHERE company_id = ? AND competence = ?",
+                    (cid, comp)).fetchone():
+        return False
+    linhas = conn.execute(
+        "SELECT client_code, internal_seller_name FROM crm_client_profiles WHERE company_id = ? "
+        "AND TRIM(COALESCE(internal_seller_name, '')) <> '' AND TRIM(COALESCE(client_code, '')) <> ''",
+        (cid,)).fetchall()
+    conn.executemany(
+        "INSERT OR IGNORE INTO premio_carteira (company_id, competence, person_key, seller_name, client_code) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(cid, comp, person_key(r["internal_seller_name"]), normalize_whitespace(r["internal_seller_name"]),
+          normalize_client_key(r["client_code"])) for r in linhas])
+    conn.execute("INSERT OR IGNORE INTO premio_carteira_fotos (company_id, competence, taken_at, clients) "
+                 "VALUES (?, ?, ?, ?)", (cid, comp, now_iso(), len(linhas)))
+    conn.commit()
+    print(f"[premio] carteira de {comp} fotografada: {len(linhas)} clientes", flush=True)
+    return True
+
+
+def premio_carteira(conn: sqlite3.Connection, cid: int, comp: str, vendedor: str) -> tuple[set[str], str]:
+    """Códigos da carteira do vendedor no mês e a origem ('foto' ou 'atual')."""
+    tem_foto = conn.execute("SELECT 1 FROM premio_carteira_fotos WHERE company_id = ? AND competence = ?",
+                            (cid, comp)).fetchone()
+    if tem_foto:
+        pk, sk = person_key(vendedor), short_person_key(vendedor)
+        cods = {r["client_code"] for r in conn.execute(
+            "SELECT client_code, person_key FROM premio_carteira WHERE company_id = ? AND competence = ? "
+            "AND person_key = ?", (cid, comp, pk)).fetchall()}
+        if not cods and sk:
+            cods = {r["client_code"] for r in conn.execute(
+                "SELECT client_code, person_key FROM premio_carteira WHERE company_id = ? AND competence = ?",
+                (cid, comp)).fetchall() if short_person_key(r["person_key"]) == sk}
+        return cods, "foto"
+    cond, params = seller_filter_sql(conn, cid, vendedor, "UPPER(TRIM(COALESCE(internal_seller_name, '')))",
+                                     maiusculas=True)
+    return {normalize_client_key(r["client_code"]) for r in conn.execute(
+        f"SELECT client_code FROM crm_client_profiles WHERE company_id = ? AND {cond}",
+        (cid, *params)).fetchall() if r["client_code"]}, "atual"
+
+
+def premio_compraram(conn: sqlite3.Connection, cid: int, comp: str) -> set[str]:
+    return {normalize_client_key(r["client_code"]) for r in conn.execute(
+        "SELECT client_code FROM crm_client_summary WHERE company_id = ? AND competence = ? "
+        "GROUP BY client_code HAVING SUM(net_value) > 0", (cid, comp)).fetchall()}
+
+
+def _premio_seed() -> dict[str, int]:
+    global _premio_seed_cache
+    if _premio_seed_cache is None:
+        _premio_seed_cache = {}
+        if PREMIO_SEED_POSITIVACAO.exists():
+            for linha in PREMIO_SEED_POSITIVACAO.read_text(encoding="utf-8").splitlines():
+                if not linha.strip() or linha.startswith("#") or linha.lower().startswith("vendedor;"):
+                    continue
+                nome, _, meta = linha.partition(";")
+                if meta.strip().isdigit():
+                    _premio_seed_cache[person_key(nome)] = int(meta)
+    return _premio_seed_cache
+
+
+def _premio_seed_meta(vendedor: str) -> int | None:
+    seed = _premio_seed()
+    pk = person_key(vendedor)
+    if pk in seed:
+        return seed[pk]
+    sk = short_person_key(vendedor)
+    achados = [m for k, m in seed.items() if short_person_key(k) == sk]
+    return achados[0] if len(achados) == 1 else None
+
+
+def premio_meta_positivacao(conn: sqlite3.Connection, cid: int, comp: str, vendedor: str,
+                            _prof: int = 0) -> tuple[int, str]:
+    """Meta individual: inicial (tabela da diretoria ou média 3 meses + 1, 51 a
+    80); depois, bateu = +1, não bateu = mantém, teto 80. Férias não mudam."""
+    pk = person_key(vendedor)
+    r = conn.execute("SELECT meta, origem FROM premio_meta_positivacao WHERE company_id = ? AND competence = ? "
+                     "AND person_key = ?", (cid, comp, pk)).fetchone()
+    if r:
+        return int(r["meta"]), r["origem"]
+    meta, origem = None, ""
+    if comp > PREMIO_INICIO and _prof < 24:
+        anterior = shift_competence(comp, -1)
+        meta_ant, _ = premio_meta_positivacao(conn, cid, anterior, vendedor, _prof + 1)
+        cods, _ = premio_carteira(conn, cid, anterior, vendedor)
+        pos_ant = len(cods & premio_compraram(conn, cid, anterior))
+        meta = min(PREMIO_POS_MAX, meta_ant + 1) if pos_ant >= meta_ant else meta_ant
+        origem = "EVOLUCAO"
+    if meta is None:
+        meta = _premio_seed_meta(vendedor)
+        origem = "TABELA_DIRETORIA" if meta is not None else ""
+    if meta is None:
+        base = PREMIO_INICIO if comp < PREMIO_INICIO else comp
+        cods, _ = premio_carteira(conn, cid, comp, vendedor)
+        meses = [shift_competence(base, -i) for i in (1, 2, 3)]
+        media = sum(len(cods & premio_compraram(conn, cid, m)) for m in meses) / 3
+        meta = max(PREMIO_POS_MIN, min(PREMIO_POS_MAX, int(round(media)) + 1))
+        origem = "MEDIA_3_MESES"
+    # Grava só meses de 2027 já iniciados: a meta do mês não muda depois.
+    if PREMIO_INICIO <= comp <= _comp_atual():
+        conn.execute("INSERT OR IGNORE INTO premio_meta_positivacao (company_id, competence, person_key, "
+                     "seller_name, meta, origem, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (cid, comp, pk, vendedor, meta, origem, now_iso()))
+        conn.commit()
+    return meta, origem
+
+
+def premio_ligacoes_por_dia(conn: sqlite3.Connection, cid: int, vendedor: str, de: str, ate: str) -> dict[str, int]:
+    nomes = [normalize_upper(v) for v in (seller_name_variants(conn, cid, vendedor) or [vendedor])]
+    marc = ",".join("?" for _ in nomes)
+    tent = ",".join("?" for _ in PREMIO_RESULTADOS_TENTATIVA)
+    return {r["d"]: int(r["n"]) for r in conn.execute(
+        f"""SELECT substr(replace(occurred_at, 'T', ' '), 1, 10) AS d, COUNT(*) AS n FROM crm_interactions
+            WHERE company_id = ? AND UPPER(TRIM(seller_name)) IN ({marc})
+              AND contact_type_code = 'LIGACAO' AND initiative = 'ATIVO'
+              AND result_code NOT IN ({tent})
+              AND substr(replace(occurred_at, 'T', ' '), 1, 10) BETWEEN ? AND ?
+            GROUP BY d""", (cid, *nomes, *PREMIO_RESULTADOS_TENTATIVA, de, ate)).fetchall()}
+
+
+def _premio_pessoas_unidade(conn: sqlite3.Connection, cid: int, unidade: str) -> int:
+    hoje = today_in_brazil().isoformat()
+    nomes = {person_key(r["person_name"]) for r in conn.execute(
+        "SELECT person_name, base_unit FROM people_records WHERE company_id = ? AND is_active = 1 "
+        "AND (valid_to IS NULL OR valid_to = '' OR valid_to >= ?)", (cid, hoje)).fetchall()
+        if normalize_unit(r["base_unit"]) == unidade}
+    return len(nomes)
+
+
+def premio_vendedor(conn: sqlite3.Connection, cid: int, vendedor: str, comp: str | None = None) -> dict[str, Any]:
+    comp = comp or _comp_atual()
+    fotografar_carteira(conn, cid, comp)
+    fechado = comp < _comp_atual()
+    filtros = build_filters_from_query({})
+    filtros["competence_start"] = filtros["competence_end"] = comp
+    dados = get_dashboard_data_cached(conn, cid, filtros)
+    ranking = dados.get("sellerRanking", []) or []
+    pk, sk = person_key(vendedor), short_person_key(vendedor)
+    linha = next((r for r in ranking if person_key(r.get("sellerName")) == pk), None)
+    if not linha:
+        cand = [r for r in ranking if short_person_key(r.get("sellerName")) == sk]
+        linha = cand[0] if len(cand) == 1 else None
+    nome = (linha or {}).get("sellerName") or vendedor
+    unidade = normalize_unit((linha or {}).get("baseUnit")) or ""
+
+    # 1. Vendas: projeção durante o mês, realizado no fechamento
+    realizado = float((linha or {}).get("revenueNet") or 0)
+    meta_venda = float((linha or {}).get("revenueGoal") or 0)
+    pct_real = float((linha or {}).get("goalAttainmentPct") or 0)
+    pct_proj = float((linha or {}).get("projectedGoalAttainmentPct") or pct_real)
+    projetado = float((linha or {}).get("projectedRevenue") or realizado)
+    pct_vendas = pct_real if fechado else pct_proj
+    base_faixa = realizado if fechado else projetado
+    faixa, prox_limite = premio_faixa(base_faixa)
+
+    # 2. Positivados da carteira x meta individual
+    cods, origem_cart = premio_carteira(conn, cid, comp, nome)
+    positivados = len(cods & premio_compraram(conn, cid, comp))
+    meta_pos, origem_meta = premio_meta_positivacao(conn, cid, comp, nome)
+
+    # 3. Ligações ativas válidas x meta (proporcional a férias, para cima)
+    cal = get_business_calendar(conn, cid, comp, seller_name=nome)
+    total_dias = int(cal.get("totalWorkingDays") or 0) or 1
+    dias_vend = int(cal.get("sellerWorkingDays") or total_dias)
+    meta_lig_base = premio_meta_ligacoes_mes(comp)
+    meta_lig = math.ceil(meta_lig_base * dias_vend / total_dias) if dias_vend < total_dias else meta_lig_base
+    ini = first_day_of_competence(comp).isoformat()
+    fim = last_day_of_competence(comp).isoformat()
+    por_dia = premio_ligacoes_por_dia(conn, cid, nome, ini, fim)
+    ligacoes = sum(por_dia.values())
+    pct_lig = ligacoes / meta_lig if meta_lig else 0.0
+    degrau = premio_degrau(pct_lig)
+
+    # Sequência: dias úteis seguidos batendo a meta do dia de ligações
+    meta_dia = math.ceil(meta_lig_base / total_dias)
+    hoje = today_in_brazil()
+    feriados = {h["date"] for h in cal.get("holidays", [])}
+    seq, d = 0, hoje - timedelta(days=1)
+    historico = premio_ligacoes_por_dia(conn, cid, nome, (hoje - timedelta(days=45)).isoformat(), hoje.isoformat())
+    for _ in range(45):
+        if d.weekday() < 5 and d.isoformat() not in feriados:
+            if historico.get(d.isoformat(), 0) >= meta_dia:
+                seq += 1
+            else:
+                break
+        d -= timedelta(days=1)
+    if historico.get(hoje.isoformat(), 0) >= meta_dia:
+        seq += 1
+
+    chaves = [
+        {"id": "vendas", "label": "Vendas líquidas" + ("" if fechado else " · projeção"),
+         "ok": pct_vendas >= PREMIO_GATILHO_VENDAS, "value": round(pct_vendas, 1), "unit": "%",
+         "detail": (f"realizado {round(pct_real)}% · gatilho {int(PREMIO_GATILHO_VENDAS)}%" if not fechado
+                    else f"gatilho {int(PREMIO_GATILHO_VENDAS)}%"), "hasGoal": meta_venda > 0},
+        {"id": "positivacao", "label": "Positivados da carteira", "ok": positivados >= meta_pos,
+         "value": positivados, "goal": meta_pos, "missing": max(0, meta_pos - positivados)},
+        {"id": "ligacoes", "label": "Ligações ativas válidas", "ok": pct_lig >= PREMIO_MIN_LIGACOES,
+         "value": ligacoes, "goal": meta_lig, "pct": round(pct_lig * 100, 1), "step": round(degrau * 100)},
+    ]
+    destravadas = sum(1 for c in chaves if c["ok"])
+    potencial = round(faixa * degrau, 2)
+    return {
+        "seller": nome, "unit": unidade, "competence": comp, "closed": fechado,
+        "simulation": comp < PREMIO_INICIO,
+        "keys": chaves, "unlocked": destravadas,
+        "tierPrize": faixa, "tierBase": round(base_faixa, 2), "nextTierAt": prox_limite,
+        "nextTierMissing": round(prox_limite - base_faixa, 2) if prox_limite else None,
+        "nextTierPrize": premio_faixa(prox_limite)[0] if prox_limite else None,
+        "step": degrau, "prize": potencial if destravadas == 3 else 0.0, "potential": potencial,
+        "revenue": {"realized": round(realizado, 2), "goal": round(meta_venda, 2), "projected": round(projetado, 2),
+                    "pctRealized": round(pct_real, 1), "pctProjected": round(pct_proj, 1)},
+        "streak": seq, "dailyCallGoal": meta_dia,
+        "medals": [
+            {"id": "positivacao", "label": "Meta de positivação", "badge": str(meta_pos), "won": positivados >= meta_pos},
+            {"id": "ligacoes", "label": "Todas as ligações", "badge": "100%", "won": pct_lig >= 1},
+            {"id": "ritmo", "label": "Vendas no ritmo", "badge": "100%", "won": pct_vendas >= 100},
+        ],
+        "method": {
+            "carteira": ("fotografada no dia 1 do mês" if origem_cart == "foto"
+                         else "carteira de hoje (mês sem foto do dia 1)"),
+            "metaPositivacao": {"TABELA_DIRETORIA": "tabela da diretoria (jan/2027)",
+                                "EVOLUCAO": "evolução do mês anterior (+1 se bateu)",
+                                "MEDIA_3_MESES": "média dos 3 meses anteriores + 1 (51 a 80)"}.get(origem_meta, origem_meta),
+            "metaLigacoes": (f"{meta_lig_base} no mês" + (f", proporcional às férias: {meta_lig}" if meta_lig != meta_lig_base else "")),
+        },
+        "unitGoal": premio_meta_unidade(conn, cid, comp, unidade, dados) if unidade else None,
+    }
+
+
+def premio_meta_unidade(conn: sqlite3.Connection, cid: int, comp: str, unidade: str,
+                        dados: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if dados is None:
+        filtros = build_filters_from_query({})
+        filtros["competence_start"] = filtros["competence_end"] = comp
+        dados = get_dashboard_data_cached(conn, cid, filtros)
+    linha = next((u for u in dados.get("unitPerformance", []) or []
+                  if normalize_unit(u.get("unitName")) == unidade), None)
+    if not linha:
+        return None
+    fechado = comp < _comp_atual()
+    meta = float(linha.get("revenueGoal") or 0)
+    real = float(linha.get("revenueNet") or 0)
+    proj = float(linha.get("projectedRevenue") or real)
+    base = real if fechado else proj
+    pct = (base / meta * 100) if meta else 0.0
+    return {"unit": unidade, "goal": round(meta, 2), "realized": round(real, 2), "projected": round(proj, 2),
+            "pct": round(pct, 1), "pctRealized": round(real / meta * 100, 1) if meta else 0.0,
+            "missing": round(max(0.0, meta - base), 2), "hit": meta > 0 and base >= meta,
+            "people": _premio_pessoas_unidade(conn, cid, unidade), "perPerson": PREMIO_UNIDADE_POR_PESSOA,
+            "closed": fechado}
+
+
+def rota_premio(conn: sqlite3.Connection, user: Any, metodo: str, path: str, dados: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    perfil = get_access_profile_for_user(conn, user)
+    if not perfil:
+        return 403, {"error": "Sem perfil de acesso."}
+    cid = user["company_id"]
+    comp = normalize_whitespace(dados.get("competence")) or _comp_atual()
+    if not re.fullmatch(r"\d{4}-\d{2}", comp):
+        return 400, {"error": "Competência inválida."}
+    if metodo == "GET" and path == "/api/crm/premio/vendedor":
+        if (perfil.get("dataScope") or "todos") == "proprio":
+            vendedor = seller_identity_for_user(user)
+        else:
+            vendedor = normalize_whitespace(dados.get("seller"))
+            if not vendedor:
+                return 400, {"error": "Informe o vendedor."}
+        try:
+            corpo = premio_vendedor(conn, cid, vendedor, comp)
+        except sqlite3.Error as erro:
+            print(f"[premio] {erro}", flush=True)
+            return 500, {"error": "Não consegui calcular a premiação agora."}
+        permitidas = crm_allowed_units_for_user(conn, user)
+        if permitidas is not None and corpo.get("unit") and corpo["unit"] not in {normalize_unit(u) for u in permitidas} \
+                and (perfil.get("dataScope") or "todos") != "proprio":
+            return 403, {"error": "Vendedor de outra unidade."}
+        return 200, corpo
+    return 404, {"error": "Rota não encontrada."}
+
+
 # ─── Ver como outra pessoa (diretoria) ──────────────────────────────────────
 # Quem gerencia usuários escolhe um gerente ou vendedor e passa a ver o CRM
 # exatamente como ele vê (perfil, escopo, unidade e layout 2027). É somente
@@ -32127,6 +32492,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
                 with closing(get_connection()) as conn:
                     codigo, corpo = rota_pesquisa(conn, user, "GET", path, params)
+                self._set_headers(codigo)
+                self.wfile.write(json_dumps(corpo))
+                return
+            if path.startswith("/api/crm/premio/"):
+                user = self._require_auth()
+                if not user:
+                    return
+                params = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+                with closing(get_connection()) as conn:
+                    codigo, corpo = rota_premio(conn, user, "GET", path, params)
                 self._set_headers(codigo)
                 self.wfile.write(json_dumps(corpo))
                 return
@@ -35492,6 +35867,13 @@ def _auto_import_loop() -> None:
     while True:
         try:
             auto_import_tick()
+        except Exception:
+            traceback.print_exc()
+        # Premiação 2027: foto da carteira no início de cada mês (uma vez só).
+        try:
+            with closing(get_connection()) as _conn:
+                for _r in _conn.execute("SELECT id FROM companies").fetchall():
+                    fotografar_carteira(_conn, _r["id"], _comp_atual())
         except Exception:
             traceback.print_exc()
         time.sleep(AUTO_IMPORT_INTERVAL)

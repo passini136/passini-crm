@@ -82,3 +82,49 @@ body.v2 .l27-reforco-camp a { color: #9a5b0e; }
 
 body.v2 .l27-busca-item svg, body.v2 .l27-atalho-op svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 body.v2 .l27-busca-item { color: var(--v2-ink); }
+
+/* ─── V2 · Meu Dia do vendedor ─────────────────────────────────────────── */
+body.v2 .v2-premio { background: linear-gradient(135deg, #0f3044, #174a66); color: #fff; border-radius: 18px; padding: 18px 20px; }
+body.v2 .v2-premio h2 { margin: 4px 0 0; font-size: 22px; color: #fff; font-family: Nunito, Inter, sans-serif; font-weight: 900; }
+body.v2 .v2-premio-top { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+body.v2 .v2-premio-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: #f4c25f; }
+body.v2 .v2-premio-frase { color: #b7cfdc; font-size: 13.5px; margin-top: 2px; }
+body.v2 .v2-premio-frase b { color: #f4c25f; }
+body.v2 .v2-premio-faixa { text-align: right; }
+body.v2 .v2-premio-faixa .text-small { color: #b7cfdc; }
+body.v2 .v2-premio-faixa-val { font: 900 30px Nunito, Inter, sans-serif; color: #f4c25f; }
+body.v2 .v2-chaves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 14px; margin-top: 14px; }
+body.v2 .v2-chave { border-radius: 16px; padding: 14px 16px; color: #13293a; border: 2px solid #e0a030; background: #fffaf0; }
+body.v2 .v2-chave.ok { border-color: #2f9e7d; background: #f1faf6; }
+body.v2 .v2-chave-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; font-weight: 700; font-size: 13.5px; }
+body.v2 .v2-chave-val { font: 900 28px Nunito, Inter, sans-serif; margin-top: 6px; }
+body.v2 .v2-chave-meta { font-size: 13px; color: #5e7384; }
+body.v2 .v2-chip { display: inline-flex; align-items: center; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+body.v2 .v2-chip.ok { background: #e3f4ec; color: #1e7d5f; }
+body.v2 .v2-chip.warn { background: #fdf1dc; color: #9a5b0e; }
+body.v2 .v2-chip.bad { background: #fbe5e3; color: #b03a2e; }
+body.v2 .v2-metodo { margin-top: 14px; background: rgba(255,255,255,.08); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; color: #dbe8f0; }
+body.v2 .v2-metodo ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.6; }
+body.v2 .v2-cols { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+body.v2 .v2-hoje { flex: 2 1 520px; min-width: 0; background: #fff; border: 1px solid #e1e9f0; border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+body.v2 .v2-aside { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+body.v2 .v2-side { background: #fff; border: 1px solid #e1e9f0; border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
+body.v2 .v2-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+body.v2 .v2-big { font: 900 26px Nunito, Inter, sans-serif; }
+body.v2 .v2-bar { height: 10px; background: #e7eef3; border-radius: 999px; overflow: hidden; }
+body.v2 .v2-bar > div { height: 10px; border-radius: 999px; background: linear-gradient(90deg, #2f9e7d, #f4c25f); }
+body.v2 .v2-medalhas { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0; }
+body.v2 .v2-medalha { width: 84px; text-align: center; font-size: 11.5px; color: #5e7384; }
+body.v2 .v2-medalha span { width: 52px; height: 52px; margin: 0 auto 4px; border-radius: 50%; background: #e7eef3; color: #8aa0b0;
+  display: flex; align-items: center; justify-content: center; font: 900 15px Nunito, Inter, sans-serif; }
+body.v2 .v2-medalha.on span { background: #f4c25f; color: #0f3044; }
+body.v2 .v2-medalha.on { color: #13293a; font-weight: 700; }
+body.v2 .v2-alerta { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 2px solid #f0c36d; background: #fff8ea; border-radius: 14px; padding: 10px 14px; }
+body.v2 .v2-subt { font-size: 12px; font-weight: 800; letter-spacing: .06em; color: #5e7384; margin-top: 6px; }
+body.v2 .v2-linha { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid #e1e9f0; border-radius: 14px; padding: 10px 12px; flex-wrap: wrap; }
+body.v2 .v2-linha-txt { min-width: 0; flex: 1 1 260px; }
+body.v2 .v2-linha-acoes { display: flex; gap: 6px; }
+body.v2 .v2-mais { background: #fff; border: 1px solid #e1e9f0; border-radius: 14px; padding: 0 14px; }
+body.v2 .v2-mais > summary { cursor: pointer; padding: 12px 0; font-weight: 700; color: #13293a; }
+body.v2 .v2-mais[open] { padding-bottom: 12px; }
+body.v2 .mec-bloco { margin: 0; }
