@@ -1,0 +1,84 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   CRM V2 (2027) — tema. Só a página /v2 carrega este arquivo (body.v2).
+   A V1 não lê nada daqui.
+   ═══════════════════════════════════════════════════════════════════════════ */
+body.v2 {
+  --v2-navy: #0f3044;
+  --v2-navy-2: #174a66;
+  --v2-gold: #f4c25f;
+  --v2-ink: #13293a;
+  --v2-bg: #f3f6f9;
+  --accent: #0f3044;
+  --good: #2f9e7d;
+  --warn: #c7831d;
+  --bad: #c2453a;
+  --radius: 18px;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--v2-ink);
+  background: var(--v2-bg);
+}
+body.v2 h1, body.v2 h2, body.v2 h3, body.v2 .topbar h2,
+body.v2 .kpi-value, body.v2 .l27-card-val, body.v2 .mec-num b {
+  font-family: Nunito, Inter, system-ui, sans-serif;
+  letter-spacing: 0;
+}
+body.v2 .topbar h2 { font-size: 28px; font-weight: 900; }
+
+/* Cartões: brancos, cantos maiores, sombra leve */
+body.v2 .panel, body.v2 .kpi-card, body.v2 .chart-card, body.v2 .table-card,
+body.v2 .form-card, body.v2 .timeline-card, body.v2 .crm-card {
+  background: #fff;
+  border: 1px solid #e1e9f0;
+  box-shadow: 0 6px 18px rgba(15, 48, 68, .05);
+}
+
+/* Menu escuro */
+body.v2 .sidebar {
+  background: var(--v2-navy);
+  border: none;
+  color: #dbe8f0;
+}
+body.v2 .brand-pill { background: transparent; color: #fff; font: 800 15px Nunito, Inter, sans-serif; padding: 4px 6px; }
+body.v2 .brand-pill .dot { background: var(--v2-gold); width: 12px; height: 12px; }
+body.v2 .brand-pill::after { content: "V2"; font: 800 10px Inter, sans-serif; background: var(--good); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 8px; }
+body.v2 .sidebar-toggle { border-color: #23506a; color: #8fb0c4; }
+body.v2 .sidebar-toggle:hover { background: rgba(255,255,255,.06); color: #fff; }
+body.v2 .nav-section-label { color: var(--v2-gold); font-size: 11px; }
+body.v2 .tab-button { color: #dbe8f0; min-height: 44px; border-radius: 12px; }
+body.v2 .tab-button:hover { background: rgba(255,255,255,.07); }
+body.v2 .tab-button.active { background: var(--v2-gold); border-color: var(--v2-gold); color: var(--v2-navy); }
+body.v2 .tab-title { font-size: 14.5px; font-weight: 700; }
+body.v2 .tab-button.active .tab-title { font-weight: 800; }
+body.v2 .tab-desc { display: none; }
+body.v2 .tab-icon { width: 20px; height: 20px; display: inline-flex; }
+body.v2 .tab-icon svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.v2 .sidebar-subtoggle { color: #8fb0c4; }
+body.v2 .sidebar-subtoggle:hover { background: rgba(255,255,255,.07); color: #fff; }
+body.v2 .sidebar-footer { background: var(--v2-navy); border-top-color: #23506a; color: #8fb0c4; }
+body.v2 .l27-navtag { background: #1f5470; color: #fff; }
+body.v2 .tab-button.active .l27-navtag { background: var(--v2-navy); color: var(--v2-gold); }
+body.v2 .l27-busca input { background: #163f57; border-color: #163f57; color: #fff; }
+body.v2 .l27-busca input::placeholder { color: #8fb0c4; }
+body.v2 .l27-busca input:focus { background: #fff; color: var(--v2-ink); }
+body.v2 .l27-vazio { color: #8fb0c4; }
+body.v2 .l27-add-atalho { background: transparent; border-color: #4a7690; color: #dbe8f0; }
+body.v2 .l27-add-atalho:hover { background: rgba(255,255,255,.07); }
+body.v2 .l27-mais-grupo .nav-section-label { color: #8fb0c4; }
+body.v2 .l27-previa { background: #163f57; border-color: #23506a; color: #dbe8f0; }
+body.v2 .l27-previa-tit { color: var(--v2-gold); }
+body.v2 .l27-previa .btn { color: #dbe8f0; border-color: #23506a; background: transparent; }
+
+/* Botões */
+body.v2 .btn-primary { background: var(--v2-navy); border-color: var(--v2-navy); border-radius: 12px; }
+body.v2 .btn { border-radius: 12px; }
+
+/* Números do Meu Dia */
+body.v2 .l27-card { border-radius: 16px; border-width: 2px; }
+body.v2 .l27-card-val { font-weight: 900; color: var(--v2-ink); }
+body.v2 .l27-reforco { background: #fff8ea; color: var(--v2-ink); border: 1px solid #f3d79a; }
+body.v2 .l27-reforco-tit { color: #9a5b0e; }
+body.v2 .l27-reforco-prod span, body.v2 .l27-reforco-camp, body.v2 .l27-reforco-arg { color: #5e7384; }
+body.v2 .l27-reforco-camp a { color: #9a5b0e; }
+
+body.v2 .l27-busca-item svg, body.v2 .l27-atalho-op svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+body.v2 .l27-busca-item { color: var(--v2-ink); }

@@ -2490,3 +2490,9 @@ tbody tr:hover {
 .mkt-res { font-size: 13px; background: var(--panel-soft); border-radius: 8px; padding: 6px 10px; }
 .mkt-rodape { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .l27-campo textarea { font: inherit; font-size: 14px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); resize: vertical; }
+
+/* Troca de versão no topo */
+.crm-versao { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #5e7384;
+  background: #fff; border: 1px solid #dce6ee; border-radius: 999px; padding: 5px 5px 5px 12px; text-decoration: none; white-space: nowrap; }
+.crm-versao b { background: #0f3044; color: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+.crm-versao.v1 b { background: #2f9e7d; }

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CRM Passini V2</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Nunito:wght@700;800;900&display=swap" />
+  <link rel="stylesheet" href="/styles.css" />
+  <!-- V2 (CRM 2027): tema e telas novas. Tudo que é da V2 liga por esta marca;
+       a V1 (/ e /v1) carrega a mesma app.js sem ela e fica como era. -->
+  <link rel="stylesheet" href="/v2.css" />
+  <script>window.CRM_V2 = true;</script>
+</head>
+<body class="v2">
+  <div id="app"></div>
+  <!--
+    Folha de impressão fora da árvore do app. Ela precisa ser IRMÃ do #app, não
+    filha: escondendo o app com display:none o navegador não reserva altura, e
+    é essa altura reservada que virava dezenas de páginas em branco quando a
+    tela tinha 31 vendedores. Fica vazia até alguém mandar imprimir.
+  -->
+  <div id="print-root"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

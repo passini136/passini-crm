@@ -797,6 +797,7 @@ async function loadPortfolioSummary() {
 async function bootstrap() {
   const session = await api("/api/session");
   if (session.authenticated) {
+    if (crmVersaoRedirecionar(session.user)) return;
     state.user = session.user;
     state.activeTab = defaultTabForUser(state.user);
     // Antes de qualquer carga: quem tem unidade vinculada abre já filtrado nela
@@ -1759,6 +1760,7 @@ async function handleLogin(event) {
       method: "POST",
       body: JSON.stringify(state.login),
     });
+    if (crmVersaoRedirecionar(result.user)) return;
     state.user = result.user;
     state.activeTab = defaultTabForUser(state.user);
     state.ui.defaultUnitApplied = false;
@@ -6412,6 +6414,7 @@ function topbarActions() {
   ].filter(Boolean).join("");
   return `
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      ${crmVersaoSwitchHtml()}
       <div class="actions-menu" style="flex:1">
         <button class="btn btn-secondary btn-sm" onclick="toggleActionsMenu()">Ações</button>
         <div class="actions-dropdown ${state.ui.actionsMenuOpen ? "open" : ""}">
@@ -26005,13 +26008,38 @@ function dirDetalheUnidade(d, unidade) {
 const L27_PREVIA_KEY = "passini.layout2027.previa";
 const L27_META_POSITIVADOS = 51;
 
+/** V2 = página /v2 (index_v2.html liga window.CRM_V2). A V1 nunca liga o layout 2027. */
+function crmV2() { return window.CRM_V2 === true; }
+
+/** Na V2, a diretoria escolhe ver o menu como vendedor ou como gerente. */
 function l27Previa() {
-  if (!userCanManageUsers()) return "";
+  if (!crmV2() || !userCanManageUsers()) return "";
   try { return localStorage.getItem(L27_PREVIA_KEY) || ""; } catch (_) { return ""; }
 }
 
 function layout2027Ativo() {
-  return Boolean(state.user?.layout2027) || Boolean(l27Previa());
+  return crmV2();
+}
+
+/** Leva a pessoa para a versão que ela pode usar. true = está saindo da página. */
+function crmVersaoRedirecionar(user) {
+  const v = user?.versions;
+  if (!v) return false;
+  if (crmV2() && !v.v2Allowed) { location.replace("/v1"); return true; }
+  if (!crmV2() && !v.v1Allowed) { location.replace("/v2"); return true; }
+  return false;
+}
+
+/** Botão de troca de versão no topo da tela. */
+function crmVersaoSwitchHtml() {
+  const v = state.user?.versions;
+  if (!v) return "";
+  if (crmV2()) {
+    return v.v1Allowed
+      ? `<a class="crm-versao" href="/v1" title="Abrir a versão atual (V1)">Você está na V2 <b>Voltar para a V1</b></a>` : "";
+  }
+  if (!v.v2Allowed) return "";
+  return `<a class="crm-versao v1" href="/v2" title="${v.v2Default ? "A V2 é a versão oficial" : "Prévia do CRM 2027"}">${v.v2Default ? "Versão anterior" : "Novo CRM 2027"} <b>${v.v2Default ? "Ir para a V2" : "Ver a V2 (prévia)"}</b></a>`;
 }
 
 /** Menu do vendedor ou do gerente. Na prévia, quem escolhe é a diretoria. */
@@ -26036,14 +26064,24 @@ function l27SetPrevia(valor) {
 
 function l27PreviaHtml() {
   if (!userCanManageUsers() || state.ui.sidebarCollapsed) return "";
+  if (!crmV2()) {
+    // Na V1, a diretoria só libera a prévia por unidade; o resto é da V2.
+    return `
+    <div class="l27-previa">
+      <div class="l27-previa-tit">CRM V2 · PRÉVIA 2027</div>
+      <a class="btn btn-primary btn-sm" href="/v2" style="text-align:center;text-decoration:none">Abrir a V2</a>
+      <div class="l27-previa-tit" style="margin-top:4px">VER COMO</div>
+      ${l27VerComoSelect()}
+      <button class="btn btn-ghost btn-sm" onclick="l27AbrirLiberacao()">Liberar prévia por unidade</button>
+    </div>`;
+  }
   const p = l27Previa();
   return `
     <div class="l27-previa ${p ? "on" : ""}">
-      <div class="l27-previa-tit">LAYOUT 2027</div>
-      <select aria-label="Prévia do layout 2027" onchange="l27SetPrevia(this.value)">
-        <option value="" ${!p ? "selected" : ""}>Menu atual</option>
-        <option value="vendedor" ${p === "vendedor" ? "selected" : ""}>Prévia: menu do vendedor</option>
-        <option value="gerente" ${p === "gerente" ? "selected" : ""}>Prévia: menu do gerente</option>
+      <div class="l27-previa-tit">MENU DA DIRETORIA</div>
+      <select aria-label="Ver o menu como" onchange="l27SetPrevia(this.value)">
+        <option value="" ${p !== "vendedor" ? "selected" : ""}>Menu do gerente</option>
+        <option value="vendedor" ${p === "vendedor" ? "selected" : ""}>Menu do vendedor</option>
       </select>
       <div class="l27-previa-tit" style="margin-top:4px">VER COMO</div>
       ${l27VerComoSelect()}
@@ -26108,7 +26146,7 @@ async function l27AbrirLiberacao() {
 
 async function l27Liberar(unit, released) {
   const l = l27State();
-  if (released && !confirm(`Liberar o layout 2027 para ${unit}? A equipe dessa unidade passa a ver o menu novo no próximo acesso.`)) return;
+  if (released && !confirm(`Liberar a prévia da V2 para ${unit}? A equipe dessa unidade passa a ver o botão “Ver a V2 (prévia)”. A V1 continua igual.`)) return;
   l.salvando[unit] = true;
   requestRender();
   try {
@@ -26129,15 +26167,15 @@ function l27LiberacaoModal() {
   return `
     <div class="client-drawer-overlay open modal-dim" style="z-index:150" onclick="if(event.target===this){state.l27.releaseOpen=false;requestRender()}">
       <div class="panel modal-panel" style="max-width:480px;margin:12vh auto;padding:24px">
-        <h3 style="margin:0">Layout 2027 por unidade</h3>
-        <div class="text-small" style="margin-top:6px;line-height:1.5">Unidade liberada vê MEC e Ritos no topo do menu e o Reforço do dia.
-          Recolher volta a unidade para o menu atual, sem perder nada.</div>
+        <h3 style="margin:0">Prévia da V2 por unidade</h3>
+        <div class="text-small" style="margin-top:6px;line-height:1.5">Antes da virada (${escapeHtml(state.user?.versions?.virada || "")}), só quem é de unidade liberada vê o botão “Ver a V2 (prévia)”.
+          A V1 continua igual para todos. Na virada, todos passam para a V2.</div>
         ${l.erro ? `<div class="message error" style="margin-top:10px">${escapeHtml(l.erro)}</div>` : ""}
         ${!l.releases && !l.erro ? `<div class="text-small" style="margin-top:14px">Carregando…</div>` : ""}
         <div class="l27-unidades">
           ${units.map((u) => `
             <div class="l27-unidade">
-              <span><b>${escapeHtml(u.unit)}</b> ${u.released ? `<span class="l27-tag ok">liberado</span>` : `<span class="l27-tag">menu atual</span>`}</span>
+              <span><b>${escapeHtml(u.unit)}</b> ${u.released ? `<span class="l27-tag ok">vê a prévia</span>` : `<span class="l27-tag">só V1</span>`}</span>
               <button class="btn btn-sm ${u.released ? "btn-ghost" : "btn-primary"}" ${l.salvando[u.unit] ? "disabled" : ""}
                 onclick="l27Liberar('${jsAttr(u.unit)}', ${!u.released})">${u.released ? "Recolher" : "Liberar"}</button>
             </div>`).join("")}
@@ -26239,11 +26277,39 @@ function l27GruposObrigatorios(tem) {
   return grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
 }
 
+
+// Ícones em traço da V2 (no lugar dos emojis do menu).
+const L27_SVG = (() => {
+  const d = {
+    "crm-agenda": '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+    "crm-cotacoes": '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+    "crm-clientes": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.9.8 3.1 2.6 3.5 5.4"/>',
+    "executivo": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    "resultados": '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
+    "reunioes": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h10M7 12h6"/>',
+    "feedback": '<path d="M4 5h16v11H9l-5 4z"/>',
+    "crm-reforco": '<path d="M3 10v4h4l7 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/>',
+    "mkt-acoes": '<path d="M12 2l3 7h7l-5.5 4 2 7-6.5-4.5L5.5 20l2-7L2 9h7z"/>',
+    "sem-vendedor": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    "meu-placar": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
+    "placar-equipe": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
+    "crm-tarefas": '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
+    "contatos": '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+    "prospeccao": '<path d="M12 22V12M12 12C12 7 8 4 3 4c0 5 4 8 9 8zM12 12c0-4 3-7 9-7 0 4-3 7-9 7z"/>',
+    "visitas": '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    "biblioteca": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+    "novidades": '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
+  };
+  const padrao = '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>';
+  return (id) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d[id] || padrao}</svg>`;
+})();
+function l27Icone(a) { return a ? { ...a, icon: L27_SVG(a.id) } : a; }
 function sidebar2027Html(allowed, todasAsAbas, opsTabs) {
   const tem = (id) => allowed.includes(id);
   const l = l27State();
-  l.catalogo = todasAsAbas.filter((a) => tem(a.id));
-  const grupos = l27GruposObrigatorios(tem);
+  l.catalogo = todasAsAbas.map(l27Icone).filter((a) => tem(a.id));
+  const grupos = l27GruposObrigatorios(tem).map(([t, abas]) => [t, abas.map(l27Icone)]);
+  opsTabs = opsTabs.map(l27Icone);
   const obrig = new Set(grupos.flatMap(([, abas]) => abas.map((a) => a.id)));
   const ops = new Set(userCanManageUsers() ? opsTabs.map((a) => a.id) : []);
   const porId = Object.fromEntries(l.catalogo.map((a) => [a.id, a]));

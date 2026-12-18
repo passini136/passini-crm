@@ -2283,9 +2283,38 @@ def aplicar_liberacao_por_unidade(conn: sqlite3.Connection, user: Any, perfil: d
 # gerencia usuários pode olhar a prévia antes de liberar.
 FEATURES_LIBERAVEIS: dict[str, str] = {
     "cotacoes": "Cotações do Dia e piloto do MEC",
-    "layout2027": "Layout 2027 — MEC e Ritos no topo do menu",
+    "layout2027": "CRM V2 — prévia antes da virada (unidade passa a ver o botão da V2)",
     "marketing": "Ações de Marketing — reunião mensal e ações por unidade",
 }
+
+
+# ─── CRM V1 x V2 ──────────────────────────────────────────────────────────────
+# V2 = CRM 2027 em /v2 (MEC, Ritos, premiações 2027, tema novo). Até a virada,
+# a V2 é prévia: diretoria e unidades liberadas ("layout2027"). Na virada, o
+# endereço raiz leva todos para a V2; a V1 fica em /v1 só para a diretoria,
+# até fechar a apuração de dezembro com a regra de 2026.
+V2_VIRADA = os.environ.get("PASSINI_V2_VIRADA", "2027-01-01")
+V1_ATE = os.environ.get("PASSINI_V1_ATE", "2027-01-15")
+
+
+def v2_virou() -> bool:
+    return today_in_brazil().isoformat() >= V2_VIRADA
+
+
+def acesso_versoes(conn: sqlite3.Connection, user: Any, perfil: dict[str, Any] | None) -> dict[str, Any]:
+    diretoria = bool(perfil and perfil.get("canManageUsers"))
+    if em_visao_de_outro(user):
+        # Na visão de outra pessoa a diretoria confere as duas versões
+        return {"v2Allowed": True, "v1Allowed": True, "v2Default": v2_virou(),
+                "virada": V2_VIRADA, "v1Ate": V1_ATE}
+    virou = v2_virou()
+    if virou:
+        v2 = True
+        v1 = diretoria and today_in_brazil().isoformat() <= V1_ATE
+    else:
+        v2 = diretoria or layout2027_liberado(conn, user)
+        v1 = True
+    return {"v2Allowed": v2, "v1Allowed": v1, "v2Default": virou, "virada": V2_VIRADA, "v1Ate": V1_ATE}
 
 
 def layout2027_liberado(conn: sqlite3.Connection, user: Any) -> bool:
@@ -30295,7 +30324,7 @@ def _reforco_ctx(conn: sqlite3.Connection, user: Any) -> dict[str, Any] | None:
     if not perfil:
         return None
     gerencia = bool(perfil.get("canManageUsers"))
-    if not gerencia and not layout2027_liberado(conn, user):
+    if not gerencia and not (layout2027_liberado(conn, user) or v2_virou() or em_visao_de_outro(user)):
         return None
     try:
         unidade = normalize_unit(unidade_de_exibicao(conn, user["company_id"], user)) or ""
@@ -31192,7 +31221,21 @@ class AppHandler(BaseHTTPRequestHandler):
             parsed = urlparse(self.path)
             path = parsed.path
             if path == "/":
+                if v2_virou():
+                    self.send_response(302)
+                    self.send_header("Location", "/v2")
+                    self.end_headers()
+                    return
                 self._serve_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+                return
+            if path in ("/v1", "/v1/"):
+                self._serve_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+                return
+            if path in ("/v2", "/v2/"):
+                self._serve_file(STATIC_DIR / "index_v2.html", "text/html; charset=utf-8")
+                return
+            if path == "/v2.css":
+                self._serve_file(STATIC_DIR / "v2.css", "text/css; charset=utf-8")
                 return
             if path == "/app.js":
                 self._serve_file(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
@@ -31244,7 +31287,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     return
                 with closing(get_connection()) as conn:
                     profile = get_access_profile_for_user(conn, user)
-                    layout2027_flag = layout2027_liberado(conn, user) or em_visao_de_outro(user)
+                    versoes = acesso_versoes(conn, user, profile)
+                    layout2027_flag = versoes["v2Allowed"]
                     visao = ({"name": user["full_name"] or user["username"], "role": user["role"],
                               "units": sorted(unidades_do_usuario(conn, user)), "by": user["_view_as_by_name"]}
                              if em_visao_de_outro(user) else None)
@@ -31266,6 +31310,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
                                 "layout2027": layout2027_flag,
+                                "versions": versoes,
                                 "viewAs": visao,
                                 "menuPins": atalhos,
                             },
@@ -33272,7 +33317,8 @@ class AppHandler(BaseHTTPRequestHandler):
                         print(f"[login_events] não gravou: {_erro}", flush=True)
                     conn.commit()
                     profile = get_access_profile_for_user(conn, user)
-                    layout2027_flag = layout2027_liberado(conn, user)
+                    versoes = acesso_versoes(conn, user, profile)
+                    layout2027_flag = versoes["v2Allowed"]
                     atalhos = menu_atalhos(conn, user)
                 headers = {"Set-Cookie": f"{SESSION_COOKIE}={session_id}; HttpOnly; Path=/; SameSite=Lax"}
                 self._set_headers(200, extra_headers=headers)
@@ -33291,6 +33337,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                 "dataScope": profile["dataScope"] if profile else "todos",
                                 "canManageUsers": profile["canManageUsers"] if profile else False,
                                 "layout2027": layout2027_flag,
+                                "versions": versoes,
                                 "menuPins": atalhos,
                             },
                         }
