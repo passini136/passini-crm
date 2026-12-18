@@ -23204,6 +23204,8 @@ function executivoView() {
         ${kpiCard("Devolução comercial", currency(s.returnsValue), "% Devolução", pct(s.returnRatioPct), s.farol?.returnRatio)}
         ${kpiCard("Devolução em garantia", currency(s.warrantyReturnsValue || 0), "% Garantia", pct(s.warrantyRatioPct || 0))}
         ${kpiCard("Desconto médio", pct(s.discountPct), "Mix SKU", number(s.mixSku), s.farol?.discountPct)}
+        ${kpiCard("Markup", s.markup ? `${Number(s.markup).toFixed(2).replace(".", ",")}x` : "–",
+                  "Margem bruta", s.grossMarginPct != null ? pct(s.grossMarginPct) : "–", s.farol?.markup)}
         ${kpiCard("Dias úteis", `${number(s.workingDaysElapsed)}/${number(s.workingDaysTotal)}`, "Meta diária", currency(s.dailyRevenueTarget))}
       </div>
       ${notaUnidadesSemMeta(s)}

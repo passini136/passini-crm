@@ -22618,6 +22618,14 @@ def get_dashboard_data(conn: sqlite3.Connection, company_id: int, filters: dict[
             "ticketAveragePj": detail_totals["ticketAveragePj"],
             "ticketAveragePf": detail_totals["ticketAveragePf"],
             "marginAverage": round(summary_margin, 2) if summary_margin is not None else None,
+            # Markup = VENDA ÷ CUSTO do Custo x Venda — a mesma conta da coluna
+            # MARGEM do Alfa (Matriz 387.669 ÷ 257.844 = 1,50). Ponderado pelo
+            # valor: a média simples das unidades daria o mesmo peso a Xangri-Lá
+            # e à Matriz.
+            "markup": (round(summary_gross / summary_cost_value, 3)
+                       if summary_cost_value and summary_cost_value > 0 else None),
+            "grossMarginPct": (round(summary_profit_value / summary_gross * 100, 2)
+                               if summary_gross and summary_gross > 0 else None),
             "discountValue": summary_discount_value,
             "discountPct": summary_discount_pct,
             "inDeployment": resumo_em_implantacao,
@@ -22641,6 +22649,10 @@ def get_dashboard_data(conn: sqlite3.Connection, company_id: int, filters: dict[
                     farol_thresholds),
                 "discountPct": evaluate_farol(
                     "discount_pct", detail_totals["discountPct"], farol_thresholds),
+                "markup": evaluate_farol(
+                    "margin_value",
+                    (summary_gross / summary_cost_value) if summary_cost_value and summary_cost_value > 0 else None,
+                    farol_thresholds),
             },
             "dailyRevenueTarget": daily_goal,
         },
