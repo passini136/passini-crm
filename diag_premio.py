@@ -3,8 +3,18 @@
 Uso no servidor:
   /srv/passini/venv/crm/bin/python diag_premio.py "THIELLY"
 """
+import os
 import sys
-import backend
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if not os.environ.get("PASSINI_CRM_DATA"):
+    for candidate in ("/srv/passini/data/crm", "/srv/passini/data"):
+        if (Path(candidate) / "passini_dashboard.db").exists():
+            os.environ["PASSINI_CRM_DATA"] = candidate
+            break
+
+import backend  # noqa: E402
 
 alvo = " ".join(sys.argv[1:]).strip()
 if not alvo:
