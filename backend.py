@@ -198,8 +198,27 @@ AUTO_IMPORT_FOLDERS = [
 #   6. devoluções → 7. estoque (fotografia, não depende de nada).
 # A lista acima continua com a ordem de leitura do código; quem manda na
 # execução (e na tela) é esta.
-ORDEM_AUTO_IMPORT = ["catalogo", "crm-clientes", "faturamento", "crm-faturamento-consolidado",
-                     "custo-venda", "devolucao-garantia", "estoque"]
+#
+# NOMES DAS PASTAS = nome do relatório no Alfa (dez/2026, pedido do Felipe):
+# quem copia os arquivos acha a pasta pelo nome do arquivo, e o número na frente
+# é a ordem de importação. O detalhado e o consolidado saem do Alfa com o MESMO
+# nome (relatorioFaturamento): o sufixo diz qual é qual — o detalhado tem DATA
+# EMISSAO, o consolidado tem o CODIGO do cliente e vem um arquivo por mês.
+# As pastas antigas são migradas no restart (_migrar_pastas_renomeadas).
+PASTAS_RENOMEADAS = {
+    "catalogo": "1-relatorioItem",
+    "crm-clientes": "2-relatorioPessoas",
+    "faturamento": "3-relatorioFaturamento-DETALHADO_DATA_EMISSAO",
+    "crm-faturamento-consolidado": "4-relatorioFaturamento-CONSOLIDADO_CLIENTE_MES",
+    "custo-venda": "5-relatorioCustoVenda",
+    "devolucao-garantia": "6-relatorioDevolucao",
+    "estoque": "7-stockPosition_LAGOM",
+}
+for _cfg in AUTO_IMPORT_FOLDERS:
+    _cfg["folder"] = PASTAS_RENOMEADAS.get(_cfg["folder"], _cfg["folder"])
+ORDEM_AUTO_IMPORT = [PASTAS_RENOMEADAS[k] for k in (
+    "catalogo", "crm-clientes", "faturamento", "crm-faturamento-consolidado",
+    "custo-venda", "devolucao-garantia", "estoque")]
 AUTO_IMPORT_FOLDERS.sort(key=lambda c: ORDEM_AUTO_IMPORT.index(c["folder"])
                          if c["folder"] in ORDEM_AUTO_IMPORT else len(ORDEM_AUTO_IMPORT))
 
@@ -26062,25 +26081,61 @@ def seller_month_clients(
     if not vendedor or not comp:
         return {"competence": comp, "sellerName": vendedor, "items": [], "totals": {}}
 
-    # Dono da carteira por nome do cliente — o faturamento não traz o código.
-    donos: dict[str, str] = {}
-    codigos: dict[str, str] = {}
-    cidades: dict[str, str] = {}
+    # O faturamento detalhado não traz o CÓDIGO do cliente, só o nome. E o
+    # nome não é único: "RENOVADORA DE PNEUS HOFF S.A." tem dois cadastros
+    # (16301 e 62774). Antes ficava o primeiro que aparecesse no cadastro — o
+    # código, o dono da carteira e a cidade podiam ser de OUTRO cadastro com o
+    # mesmo nome. Agora, quando o nome tem mais de um código, decide nesta ordem:
+    #   1. o código que o CONSOLIDADO do mês traz para este vendedor (o
+    #      consolidado vem com o código certo, por nota);
+    #   2. o código que o consolidado do mês traz para qualquer vendedor;
+    #   3. o cadastro da mesma cidade da venda;
+    #   4. o cadastro que tem dono na carteira.
+    perfis: dict[str, dict[str, str]] = {}
+    por_nome: dict[str, list[str]] = defaultdict(list)
     for o in conn.execute(
         "SELECT client_code, client_name, city_name, "
         "       NULLIF(TRIM(internal_seller_name), '') AS dono "
         "FROM crm_client_profiles WHERE company_id = ?", (company_id,),
     ).fetchall():
+        codigo = normalize_whitespace(o["client_code"])
         chave = normalize_client_key(o["client_name"])
-        if not chave:
+        if not codigo or not chave:
             continue
-        if o["dono"]:
-            donos.setdefault(chave, normalize_whitespace(o["dono"]))
-        codigos.setdefault(chave, normalize_whitespace(o["client_code"]))
-        cidades.setdefault(chave, normalize_upper(o["city_name"]))
+        perfis[codigo] = {"dono": normalize_whitespace(o["dono"] or ""),
+                          "cidade": normalize_upper(o["city_name"])}
+        por_nome[chave].append(codigo)
 
     variantes = seller_name_variants(conn, company_id, vendedor) or [vendedor]
     marcadores = ",".join("?" for _ in variantes)
+    no_mes_vendedor: dict[str, set[str]] = defaultdict(set)
+    no_mes: dict[str, set[str]] = defaultdict(set)
+    _vset = {normalize_upper(v) for v in variantes}
+    for r in conn.execute(
+            "SELECT client_code, client_name, seller_name FROM crm_client_summary "
+            "WHERE company_id = ? AND competence = ?", (company_id, comp)).fetchall():
+        chave = normalize_client_key(r["client_name"])
+        codigo = normalize_whitespace(r["client_code"])
+        if not chave or not codigo:
+            continue
+        no_mes[chave].add(codigo)
+        if normalize_upper(r["seller_name"]) in _vset:
+            no_mes_vendedor[chave].add(codigo)
+
+    def resolver_codigo(chave: str, cidade: str) -> str:
+        cands = por_nome.get(chave) or []
+        if len(cands) <= 1:
+            return cands[0] if cands else ""
+        for filtro in (no_mes_vendedor.get(chave, set()), no_mes.get(chave, set())):
+            sel = [c for c in cands if c in filtro]
+            if len(sel) == 1:
+                return sel[0]
+        sel = [c for c in cands if cidade and perfis[c]["cidade"] == cidade]
+        if len(sel) == 1:
+            return sel[0]
+        sel = [c for c in cands if perfis[c]["dono"]]
+        return (sel or cands)[0]
+
     linhas = conn.execute(
         f"""
         SELECT client_name,
@@ -26101,18 +26156,23 @@ def seller_month_clients(
     itens: list[dict[str, Any]] = []
     for r in linhas:
         chave = normalize_client_key(r["client_name"])
-        dono = donos.get(chave, "")
+        cidade_venda = normalize_upper(r["cidade"] or "")
+        codigo = resolver_codigo(chave, cidade_venda)
+        perfil = perfis.get(codigo, {})
+        dono = perfil.get("dono", "")
         proprio = bool(dono) and normalize_upper(dono) == eu
         itens.append({
-            "clientCode": codigos.get(chave, ""),
+            "clientCode": codigo,
             "clientName": normalize_whitespace(r["client_name"]),
-            "cityName": normalize_upper(r["cidade"] or cidades.get(chave, "")),
+            "cityName": cidade_venda or perfil.get("cidade", ""),
             "revenue": float(r["valor"] or 0.0),
             "items": int(r["itens"] or 0),
             "lastPurchaseAt": normalize_whitespace(r["ultima"])[:10],
             # É isto que o relatório existe para mostrar: de quem é o cliente.
             "portfolioSeller": dono or "Sem vendedor",
             "isOwn": proprio,
+            # Nome com mais de um cadastro: a tela pode avisar.
+            "homonimos": len(por_nome.get(chave) or []),
         })
 
     if escopo_lista == "carteira":
@@ -35356,6 +35416,52 @@ def _auto_import_loop() -> None:
         time.sleep(AUTO_IMPORT_INTERVAL)
 
 
+def _migrar_pastas_renomeadas() -> None:
+    """Pastas de importação com nome antigo → nome novo (dez/2026).
+
+    Roda no restart, ANTES de o servidor criar as pastas novas, e é idempotente.
+    Se só a antiga existe, ela é renomeada inteira. Se as duas existem (alguém
+    criou a nova à mão), os arquivos da antiga passam para a nova sem
+    sobrescrever — arquivo esperando importação não pode sumir. O mesmo vale
+    para processados/ e erros/, e o histórico da tela muda de nome junto.
+    """
+    def mover_conteudo(origem: Path, destino: Path) -> None:
+        if not origem.is_dir():
+            return
+        if not destino.exists():
+            origem.rename(destino)
+            print(f"[auto-import] pasta {origem.name} renomeada para {destino.name}", flush=True)
+            return
+        for item in sorted(origem.iterdir()):
+            alvo = destino / item.name
+            if item.is_dir() and alvo.is_dir():
+                mover_conteudo(item, alvo)
+                continue
+            n = 1
+            while alvo.exists():
+                alvo = destino / f"{item.stem}__{n}{item.suffix}"
+                n += 1
+            shutil.move(str(item), str(alvo))
+        try:
+            origem.rmdir()
+        except OSError:
+            print(f"[auto-import] pasta {origem} não ficou vazia; mantida", flush=True)
+
+    for antiga, nova in PASTAS_RENOMEADAS.items():
+        for base in (AUTO_IMPORT_BASE, AUTO_IMPORT_BASE / "processados", AUTO_IMPORT_BASE / "erros"):
+            try:
+                mover_conteudo(base / antiga, base / nova)
+            except Exception:
+                traceback.print_exc()
+    try:
+        with closing(get_connection()) as conn:
+            for antiga, nova in PASTAS_RENOMEADAS.items():
+                conn.execute("UPDATE auto_import_log SET folder = ? WHERE folder = ?", (nova, antiga))
+            conn.commit()
+    except Exception:
+        traceback.print_exc()
+
+
 def _migrate_legacy_crm_folder() -> None:
     """Esvazia a antiga pasta crm/ e a remove, movendo tudo para a raiz.
 
@@ -35388,8 +35494,8 @@ def _migrate_legacy_crm_folder() -> None:
         print(f"[auto-import] migrado {origem.name} -> {destino_dir.name}/{alvo.name}")
 
     # Subpastas antigas → pastas novas na raiz.
-    for antiga, nova in (("clientes", "crm-clientes"),
-                         ("faturamento-consolidado", "crm-faturamento-consolidado")):
+    for antiga, nova in (("clientes", PASTAS_RENOMEADAS["crm-clientes"]),
+                         ("faturamento-consolidado", PASTAS_RENOMEADAS["crm-faturamento-consolidado"])):
         origem_dir = legacy / antiga
         if not origem_dir.is_dir():
             continue
@@ -35405,8 +35511,8 @@ def _migrate_legacy_crm_folder() -> None:
     for f in sorted(legacy.glob("*.csv")):
         try:
             campo = _auto_import_detect_crm_field(f.read_bytes(), f.name)
-            nova = ("crm-clientes" if campo == "import-crm-clients-file"
-                    else "crm-faturamento-consolidado")
+            nova = (PASTAS_RENOMEADAS["crm-clientes"] if campo == "import-crm-clients-file"
+                    else PASTAS_RENOMEADAS["crm-faturamento-consolidado"])
             mover(f, AUTO_IMPORT_BASE / nova)
         except Exception:
             traceback.print_exc()
@@ -35431,6 +35537,7 @@ def _migrate_legacy_crm_folder() -> None:
 
 def run_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
     # Cria pastas de auto-import se não existirem
+    _migrar_pastas_renomeadas()
     for cfg in AUTO_IMPORT_FOLDERS:
         (AUTO_IMPORT_BASE / cfg["folder"]).mkdir(parents=True, exist_ok=True)
     (AUTO_IMPORT_BASE / "processados").mkdir(parents=True, exist_ok=True)
