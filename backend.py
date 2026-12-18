@@ -25199,6 +25199,17 @@ def _pdf_cor_farol(farol: Any) -> colors.Color:
     }.get(normalize_whitespace(nivel).lower(), colors.black)
 
 
+def _pdf_markup(value: Any) -> str:
+    """Markup com vírgula e 'x' (1,53x); traço quando não há custo."""
+    try:
+        numero = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(numero) or numero <= 0:
+        return "—"
+    return f"{numero:.2f}".replace(".", ",") + "x"
+
+
 def _pdf_num(value: Any, casas: int = 1, sufixo: str = "%") -> str:
     """Número com vírgula decimal, como o resto do PDF.
 
@@ -25311,8 +25322,11 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
         #
         # No lugar entra a divisão carteira × balcão, que o summary tem de
         # verdade e que não aparece em nenhuma outra linha deste PDF.
-        ["Carteira × balcão", _pdf_fatia_carteira(s),
-         "Margem", _pdf_num(s.get('marginAverage'), 2, 'x')],
+        # Markup = venda ÷ custo (a coluna MARGEM do Alfa), ponderado pelo valor
+        # — o mesmo card da tela. Margem bruta = lucro ÷ venda, em %.
+        ["Markup", _pdf_markup(s.get("markup")),
+         "Margem bruta", _pdf_num(s.get("grossMarginPct"), 1) if s.get("grossMarginPct") is not None else "—"],
+        ["Carteira × balcão", _pdf_fatia_carteira(s), "", ""],
     ]
     t_grupo = Table(grupo, colWidths=[120, 110, 120, 110], repeatRows=0)
     t_grupo.setStyle(TableStyle([
@@ -25325,6 +25339,9 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
         ("TEXTCOLOR", (1, 1), (1, 1), _pdf_cor_farol(farol.get("goalAttainment"))),
         ("FONTNAME", (1, 1), (1, 1), "Helvetica-Bold"),
         ("TEXTCOLOR", (3, 5), (3, 5), _pdf_cor_farol(farol.get("returnRatio"))),
+        ("TEXTCOLOR", (1, 8), (1, 8), _pdf_cor_farol(farol.get("markup"))),
+        ("FONTNAME", (1, 8), (1, 8), "Helvetica-Bold"),
+        ("SPAN", (1, 9), (3, 9)),
         ("LINEBELOW", (0, 0), (-1, -2), 0.4, _PDF_LINHA),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
@@ -25336,7 +25353,7 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
     # Mesmas colunas da tela de performance por unidade, na mesma ordem: quem
     # recebe o PDF e abre o sistema depois tem de reconhecer a mesma tabela.
     linhas = [["Unidade", "Líquido", "Meta", "% meta", "Projeção", "% proj.",
-               "Devolução", "Margem", "Peças", "R$/peça"]]
+               "Devolução", "Markup", "Margem", "Peças", "R$/peça"]]
     visiveis = [u for u in unidades
                 if normalize_whitespace(u.get("unitName")) or float(u.get("revenueNet") or 0)]
     for u in sorted(visiveis, key=lambda x: -float(x.get("revenueNet") or 0)):
@@ -25351,7 +25368,10 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
             # Cada unidade projeta pelo próprio calendário (feriado local).
             _pdf_num(u.get('projectedGoalAttainmentPct'), 1) if meta_u else "—",
             f"{brl(u.get('returnsValue'))}  ({_pdf_num(u.get('returnRatioPct'), 1)})",
-            _pdf_num(u.get('marginValue'), 2, 'x'),
+            _pdf_markup(safe_div(float(u.get("revenueGross") or 0), float(u.get("costValue") or 0))
+                        if float(u.get("costValue") or 0) > 0 else u.get("marginValue")),
+            _pdf_num(safe_div(float(u.get("profitValue") or 0), float(u.get("revenueGross") or 0)) * 100, 1)
+            if float(u.get("revenueGross") or 0) > 0 else "—",
             f"{int(float(u.get('qtySold') or 0)):,}".replace(",", "."),
             brl(u.get("ticketPerPiece")),
         ])
@@ -25363,13 +25383,14 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
         brl(projecao),
         _pdf_num(s.get('projectedGoalAttainmentPct'), 1) if meta else "—",
         f"{brl(s.get('returnsValue'))}  ({_pdf_num(s.get('returnRatioPct'), 1)})",
-        _pdf_num(s.get('marginAverage'), 2, 'x'),
+        _pdf_markup(s.get("markup")),
+        _pdf_num(s.get("grossMarginPct"), 1) if s.get("grossMarginPct") is not None else "—",
         f"{int(float(s.get('qtySold') or 0)):,}".replace(",", "."),
         brl(s.get("ticketPerPiece")),
     ])
 
     t_un = Table(linhas, repeatRows=1,
-                 colWidths=[62, 64, 64, 37, 64, 38, 80, 36, 40, 50])
+                 colWidths=[58, 62, 62, 35, 62, 36, 74, 34, 34, 36, 46])
     estilo_un = [
         ("BACKGROUND", (0, 0), (-1, 0), _PDF_AZUL),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -25399,8 +25420,9 @@ def export_executivo_pdf(data: dict[str, Any]) -> bytes:
         Paragraph(
             "Faturamento, meta e devolução saem do custo × venda, a fonte oficial de "
             "resultado. Devolução em garantia é defeito de peça e já está separada da "
-            "devolução comercial. Margem é o multiplicador do Alfa — 1,55x equivale a "
-            "cerca de 35%.", pequeno),
+            "devolução comercial. Markup é venda ÷ custo (a coluna MARGEM do Alfa) e "
+            "margem é o lucro bruto sobre a venda — 1,55x de markup equivale a cerca "
+            "de 35% de margem.", pequeno),
     ]
 
     doc.build(elementos)
