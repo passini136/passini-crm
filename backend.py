@@ -5654,6 +5654,17 @@ def consolidar_linhas_por_cliente(rows: list[dict[str, Any]], competence: str) -
             "O consolidado veio SEM a coluna Vendedor. Sem ela o cliente fica sem "
             "vendedor no mês e a positivação por vendedor zera. Reexporte o "
             "consolidado do Alfa com a coluna Vendedor. Nada foi alterado.")
+    # O Alfa já mandou o mesmo relatório com "Cliente" no lugar de "CLIENTE" e
+    # a coluna CODIGO em outra posição. Normaliza os nomes antes de ler.
+    _canon = {"CODIGO": "CODIGO", "CLIENTE": "CLIENTE"}
+    rows = [{(_canon.get(normalize_upper(strip_accents(k or ""))) or k): v for k, v in r.items()} for r in rows]
+    if not any(normalize_whitespace(r.get("CODIGO")) for r in rows):
+        # Sem código não dá para saber quem é o cliente. Recusar ANTES de apagar:
+        # em 18/12/2026 um arquivo assim apagou o consolidado de dezembro inteiro.
+        raise ValueError(
+            "O consolidado veio com a coluna CODIGO vazia (ou sem ela). Sem o código do "
+            "cliente não dá para casar com a carteira. Reexporte do Alfa com o código do "
+            "cliente preenchido. Nada foi alterado.")
     alvo = competence or ""
     outros_meses: Counter = Counter()
     grupos: dict[str, dict[str, Any]] = {}
@@ -6469,6 +6480,33 @@ def import_package(
         {"competence": competence, "action": actual_action, "scope": import_scope},
     )
     ensure_client_registry_for_sales(conn, company_id)
+    # FORMATO NÃO ACEITO = NADA MUDA. Se o arquivo de um tipo que SUBSTITUI
+    # (mês ou base) não gravou nenhuma linha, ele não é do formato esperado:
+    # desfaz tudo, inclusive o que foi apagado, e avisa. Antes isto era só um
+    # aviso DEPOIS de gravar — em 01/09/2026 sumiu janeiro e em 18/12/2026 o
+    # consolidado de dezembro, com o log dizendo "OK".
+    for _tipo in sorted(set(replace_types if actual_action == "substituir" else set())
+                        | set(rows_replaced_by_type)):
+        _tabelas = IMPORT_SCOPE_TABLES.get(_tipo, ())
+        _politica = IMPORT_REPLACE_POLICY.get(_tipo, "acrescenta")
+        if not _tabelas or _politica == "acrescenta":
+            continue
+        _restante = 0
+        for _t in _tabelas:
+            if _politica == "base":
+                _restante += int(conn.execute(
+                    f"SELECT COUNT(*) FROM {_t} WHERE company_id = ?", (company_id,)).fetchone()[0] or 0)
+            else:
+                _restante += int(conn.execute(
+                    f"SELECT COUNT(*) FROM {_t} WHERE company_id = ? AND competence = ?",
+                    (company_id, competence)).fetchone()[0] or 0)
+        if _restante == 0:
+            conn.rollback()
+            _rotulo = FILE_TYPE_LABELS.get(_tipo, _tipo)
+            raise ValueError(
+                f"Arquivo de {_rotulo} de {competence} RECUSADO: nenhuma linha foi aceita "
+                f"(o formato não é o esperado — confira as colunas exportadas do Alfa). "
+                f"Nada foi alterado: os dados que já estavam no sistema continuam lá.")
     conn.commit()
     # O cadastro do Alfa acabou de mudar: é o momento em que um prospect pode
     # ter virado cliente. Casa pelo CNPJ e migra o histórico de prospecção.
@@ -6495,37 +6533,6 @@ def import_package(
         result["summaryRowsReplaced"] = summary_rows_replaced
         result["message"] = (f"Resumo de {competence} atualizado — "
                              f"{summary_rows_replaced} linha(s) anterior(es) substituída(s)")
-    # Apagou e não repôs: a importação "deu certo" e a base ficou pior. Foi o que
-    # aconteceu em 01/09/2026, quando um custo x venda entrou na pasta do
-    # consolidado — o mês de janeiro foi apagado, nenhuma linha entrou no lugar,
-    # e o log registrou "sucesso OK". Silêncio nessa hora é o pior resultado
-    # possível: ninguém procura o que não sabe que perdeu.
-    for _tipo, _apagadas in list(rows_replaced_by_type.items()):
-        _tabelas = IMPORT_SCOPE_TABLES.get(_tipo, ())
-        if not _apagadas or not _tabelas:
-            continue
-        _politica = IMPORT_REPLACE_POLICY.get(_tipo, "acrescenta")
-        _restante = 0
-        for _t in _tabelas:
-            if _politica == "base":
-                _restante += int(conn.execute(
-                    f"SELECT COUNT(*) FROM {_t} WHERE company_id = ?",
-                    (company_id,)).fetchone()[0] or 0)
-            else:
-                _restante += int(conn.execute(
-                    f"SELECT COUNT(*) FROM {_t} WHERE company_id = ? AND competence = ?",
-                    (company_id, competence)).fetchone()[0] or 0)
-        if _restante == 0:
-            _rotulo = FILE_TYPE_LABELS.get(_tipo, _tipo)
-            _aviso_vazio = (
-                f"ATENÇÃO: {_apagadas} linha(s) de {_rotulo} de {competence} foram "
-                f"substituídas e NENHUMA entrou no lugar. O arquivo provavelmente não "
-                f"é deste tipo. Reimporte o {_rotulo} correto deste mês."
-            )
-            result["warning"] = ((result.get("warning") + " · ") if result.get("warning")
-                                 else "") + _aviso_vazio
-            print(f"[import] {_aviso_vazio}", flush=True)
-
     if rows_replaced_by_type:
         result["rowsReplacedByType"] = rows_replaced_by_type
         _partes = [f"{FILE_TYPE_LABELS.get(t, t)}: {n} linha(s) "
@@ -36148,6 +36155,9 @@ def _auto_import_tick_inner() -> None:
                 with closing(get_connection()) as conn:
                     _auto_import_log(conn, cfg["folder"], scope, competence,
                                      "erro", str(exc), [f.name for f in files])
+                # Aparece no aviso do "Importar agora", não só no histórico.
+                _AUTO_IMPORT_WARNINGS.append(
+                    f"{', '.join(f.name for f in files)}: {exc} O arquivo foi para a pasta erros/.")
                 dest_err.mkdir(parents=True, exist_ok=True)
                 for f in files:
                     try:
