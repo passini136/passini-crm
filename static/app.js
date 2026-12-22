@@ -7756,6 +7756,9 @@ function switchTab(tab) {
     requestRender();
     return;
   }
+  // V2: "Registrar contato" pelo menu abre limpo, na busca de cliente — e não
+  // no último cliente que ficou no formulário.
+  if (crmV2() && tab === "crm-interacao" && state.activeTab !== "crm-interacao") resetInteractionForm();
   state.activeTab = tab;
   state.ui.actionsMenuOpen = false;
   // A tela de acessos depende do payload administrativo (usuários e perfis)
@@ -19354,7 +19357,7 @@ function crmInteractionView() {
   return `
     <div class="stack">
 
-      ${!hasClient ? `
+      ${!hasClient && crmV2() ? registroBuscaClienteHtml() : !hasClient ? `
         <div class="form-card" style="border-left:4px solid #f39c12">
           <div class="section-title"><h3>📋 Selecione um cliente para registrar</h3></div>
           <div class="text-small">Clique em <strong>Registrar contato</strong> em um cliente da <strong>Missão do Dia</strong> ou da <strong>Carteira</strong>.</div>
@@ -23059,7 +23062,8 @@ function topbarTitle() {
     "biblioteca":     { title: "Biblioteca de Vendas",    description: "Abordagens, mensagens, objeções e garantia." },
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
-    "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
+    "crm-interacao":  crmV2() ? { title: "Registrar contato", description: "Ligação ou visita com o cliente: busque, registre e defina o próximo passo." }
+                              : { title: "Interação CRM",           description: "Registro de interações com clientes." },
     "equipe-ferias":  { title: "Férias da equipe",        description: "Lance as férias dos vendedores: a meta de ligações e o calendário de cada um passam a descontar esses dias." },
     "equipe-metas":   { title: "Metas da equipe",         description: "Divida a meta da unidade entre os vendedores, mês a mês." },
     "v2-premio":      { title: "Minha Premiação",         description: "Regra 2027 — quanto você leva no ritmo de hoje e como cada número é calculado." },
@@ -26465,6 +26469,7 @@ function l27GruposObrigatorios(tem) {
     grupos = [
       ["MEC · Ritos do gerente", [
         { id: "crm-agenda", title: "Rito diário", desc: "Conferir e reforçar", icon: "📅" },
+        { id: "crm-interacao", title: "Registrar contato", desc: "Ligação ou visita", icon: "📞" },
         { id: "v2-premio", title: "Minha Premiação", desc: "Regra 2027", icon: "🏆",
           tag: crmV2() && state.premioGer?.data ? currency(state.premioGer.data.prize).replace(",00", "") : "" },
         { id: "crm-reforco", title: "Reforço do dia", desc: "Produto e campanha", icon: "📣",
@@ -26505,6 +26510,7 @@ const L27_SVG = (() => {
     "sem-vendedor": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
     "equipe-ferias": '<path d="M4 20h16M12 20V9M12 9c-3-4-7-3-8-1 3-1 5 0 8 1zM12 9c3-4 7-3 8-1-3-1-5 0-8 1z"/>',
     "equipe-metas": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+    "crm-interacao": '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
     "v2-premio": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "meu-placar": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "placar-equipe": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
@@ -28137,5 +28143,62 @@ function equipeMetasView() {
           A sugestão usa os últimos 3 meses de cada vendedor e desconta as férias lançadas.</div>
       </section>
       <details class="v2-mais"><summary>Ver o ano inteiro (meta, realizado e atingimento por mês)</summary>${painelMetasView()}</details>
+    </div>`;
+}
+
+
+// ─── V2 · Registrar contato direto pelo menu: buscar o cliente e registrar ──
+function registroBuscaState() {
+  if (!state.registroBusca) state.registroBusca = { termo: "", resultados: [], erro: "", buscou: false };
+  return state.registroBusca;
+}
+
+async function registroBuscar() {
+  const r = registroBuscaState();
+  const v = document.getElementById("reg-busca")?.value || "";
+  r.termo = v;
+  if (v.trim().length < 2) { addMessage("error", "Digite pelo menos 2 letras do nome ou o código do cliente."); return; }
+  const el = document.getElementById("reg-res");
+  if (el) el.innerHTML = `<div class="text-small">Buscando…</div>`;
+  try {
+    const d = await api(`/api/crm/clients?page=1&pageSize=10&search=${encodeURIComponent(v)}`);
+    r.resultados = d.rows || []; r.erro = "";
+  } catch (e) { r.resultados = []; r.erro = e.message; }
+  r.buscou = true;
+  if (el) el.innerHTML = registroResultadosHtml();
+}
+
+function registroResultadosHtml() {
+  const r = registroBuscaState();
+  if (r.erro) return `<div class="message error">${escapeHtml(r.erro)}</div>`;
+  if (!r.buscou) return "";
+  if (!r.resultados.length) return `<div class="text-small">Nenhum cliente encontrado na sua carteira/unidade.</div>`;
+  const estr = new Set((state.premioGer?.data?.strategic?.items || []).map((i) => i.clientKey));
+  return r.resultados.map((c) => `
+    <div class="v2-linha">
+      <div class="v2-linha-txt"><b>${escapeHtml(c.clientName)}</b> <span class="text-small">${escapeHtml(c.clientKey)}${c.cityName ? ` · ${escapeHtml(c.cityName)}` : ""}</span>
+        ${estr.has(c.clientKey) ? `<span class="v2-chip ok">contato estratégico</span>` : ""}</div>
+      <div class="v2-linha-acoes"><button class="btn btn-primary btn-sm" onclick="prefillInteractionFromAgenda('${jsAttr(c.clientKey)}','${jsAttr(c.clientName)}')">Registrar</button></div>
+    </div>`).join("");
+}
+
+function registroBuscaClienteHtml() {
+  const r = registroBuscaState();
+  const estr = (state.premioGer?.data?.strategic?.items || []).filter((i) => !i.contactedAt);
+  return `
+    <div class="v2-hoje" style="gap:10px">
+      <h3 style="margin:0">Registrar contato</h3>
+      <div class="text-small">Busque o cliente pelo nome ou código e clique em <b>Registrar</b>.</div>
+      <div style="display:flex;gap:6px">
+        <input id="reg-busca" type="search" placeholder="Nome ou código do cliente…" value="${escapeHtml(r.termo || "")}"
+               onkeydown="if(event.key==='Enter'){event.preventDefault();registroBuscar()}" style="flex:1;min-width:0">
+        <button class="btn btn-primary btn-sm" type="button" onclick="registroBuscar()">Buscar</button>
+      </div>
+      <div id="reg-res" style="display:flex;flex-direction:column;gap:6px">${registroResultadosHtml()}</div>
+      ${estr.length ? `
+        <div class="v2-subt">CONTATOS ESTRATÉGICOS QUE FALTAM NO MÊS</div>
+        ${estr.map((i) => `
+          <div class="v2-linha"><div class="v2-linha-txt"><b>${escapeHtml(i.clientName)}</b></div>
+            <div class="v2-linha-acoes"><button class="btn btn-primary btn-sm" onclick="prefillInteractionFromAgenda('${jsAttr(i.clientKey)}','${jsAttr(i.clientName)}')">Registrar</button></div></div>`).join("")}` : ""}
     </div>`;
 }
