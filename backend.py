@@ -17007,10 +17007,15 @@ def resumo_do_grupo(
     O corte é feito AQUI, no servidor. Esconder a tabela no navegador deixaria
     os números viajando na resposta, a um F12 de distância.
     """
-    filtros = apply_default_competence(conn, company_id, {
-        "competence_start": normalize_whitespace(query.get("competenceStart", [None])[0]),
-        "competence_end": normalize_whitespace(query.get("competenceEnd", [None])[0]),
-    })
+    # O dicionário de filtros precisa vir COMPLETO (todas as chaves, vazias).
+    # O cálculo do painel lê filters["seller_name"] direto; com só as duas
+    # competências, a conta quebrava com KeyError 'seller_name'. Só não se via
+    # na diretoria porque ela costuma cair no cache já aquecido — o gerente,
+    # chegando primeiro no dia, pagava o cálculo e recebia "Erro interno".
+    filtros = apply_default_competence(conn, company_id, build_filters_from_query({
+        "competenceStart": [normalize_whitespace(query.get("competenceStart", [None])[0])],
+        "competenceEnd": [normalize_whitespace(query.get("competenceEnd", [None])[0])],
+    }))
     # Nada de unit_name/seller_name: a ausência deles é o que torna isto "o grupo".
     dados = get_dashboard_data_cached(conn, company_id, filtros)
     s = dados.get("summary") or {}
