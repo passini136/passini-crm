@@ -27646,11 +27646,35 @@ function v2EquipeTabelaHtml(d) {
 }
 
 let estrategicosTimer = null;
+
+/** Botão Buscar (e Enter): busca na hora, sem esperar a pausa da digitação. */
+function estrategicosBuscarAgora() {
+  const v = document.getElementById("v2-estr-busca")?.value || "";
+  if (String(v).trim().length < 2) { addMessage("error", "Digite pelo menos 2 letras do nome ou o código do cliente."); return; }
+  premioGerState().busca = v;
+  clearTimeout(estrategicosTimer);
+  const el = document.getElementById("v2-estr-res");
+  if (el) el.innerHTML = `<div class="text-small">Buscando…</div>`;
+  estrategicosBuscarExec(v);
+}
+
+function estrategicosRemover(clientKey, nome, contatado) {
+  const aviso = contatado
+    ? `Tirar ${nome} da lista de contatos estratégicos?\n\nO contato já registrado deixa de contar no pilar deste mês.`
+    : `Tirar ${nome} da lista de contatos estratégicos?`;
+  if (!confirm(aviso)) return;
+  estrategicosSalvar(clientKey, "", true);
+}
 function estrategicosBuscar(valor) {
   const p = premioGerState();
   p.busca = valor;
   clearTimeout(estrategicosTimer);
-  estrategicosTimer = setTimeout(async () => {
+  estrategicosTimer = setTimeout(() => estrategicosBuscarExec(valor), 300);
+}
+
+async function estrategicosBuscarExec(valor) {
+  const p = premioGerState();
+  {
     if (String(valor).trim().length < 2) { p.resultados = []; estrategicosPintar(); return; }
     try {
       const unit = p.data?.unit || p.unit || "";
@@ -27662,7 +27686,7 @@ function estrategicosBuscar(valor) {
       p.resultados = []; p.buscaErro = e.message;
     }
     estrategicosPintar();
-  }, 300);
+  }
 }
 
 function estrategicosResultadosHtml() {
@@ -27720,12 +27744,15 @@ function v2EstrategicosHtml(d) {
           <span>${i.contactedAt ? "✅" : "⬜"} ${escapeHtml(i.clientName)}</span>
           <span style="display:flex;gap:4px">
             ${!i.contactedAt ? `<button class="v2-mini" onclick="prefillInteractionFromAgenda('${jsAttr(i.clientKey)}')">Registrar</button>` : `<span class="text-small">${escapeHtml(i.contactedAt.split("-").reverse().slice(0, 2).join("/"))}</span>`}
-            <button class="v2-mini" title="Tirar da lista" onclick="estrategicosSalvar('${jsAttr(i.clientKey)}','',true)">✕</button>
+            <button class="v2-mini" title="Tirar da lista" onclick="estrategicosRemover('${jsAttr(i.clientKey)}','${jsAttr(i.clientName)}',${i.contactedAt ? "true" : "false"})">✕</button>
           </span>
         </div>`).join("") : `<div class="text-small"><i>Lista vazia: escolha os clientes que você vai atender pessoalmente este mês.</i></div>`}
       ${cheio ? "" : `
-        <input type="search" placeholder="Incluir cliente: nome ou código…" value="${escapeHtml(p.busca || "")}"
-               oninput="estrategicosBuscar(this.value)" style="width:100%;margin-top:6px">
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <input id="v2-estr-busca" type="search" placeholder="Incluir cliente: nome ou código…" value="${escapeHtml(p.busca || "")}"
+                 oninput="estrategicosBuscar(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();estrategicosBuscarAgora()}" style="flex:1;min-width:0">
+          <button class="btn btn-primary btn-sm" type="button" onclick="estrategicosBuscarAgora()">Buscar</button>
+        </div>
         <div id="v2-estr-res" style="display:flex;flex-direction:column;gap:4px">${estrategicosResultadosHtml()}</div>`}
     </section>`;
 }
