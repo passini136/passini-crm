@@ -325,6 +325,10 @@ ACCESS_MODULES: list[dict[str, str]] = [
     {"id": "importacoes",    "label": "Importações",        "group": "Operações"},
     {"id": "administracao",  "label": "Administração",      "group": "Operações"},
     {"id": "metas-vendedor", "label": "Metas do Vendedor",  "group": "Operações"},
+    # Gerente lança férias e metas individuais da PRÓPRIA equipe, sem ganhar a
+    # área administrativa inteira (usuários, importações, configurações).
+    {"id": "equipe-ferias",  "label": "Férias da equipe",   "group": "Operações"},
+    {"id": "equipe-metas",   "label": "Metas da equipe",    "group": "Operações"},
     {"id": "configuracoes",  "label": "Configurações",      "group": "Operações"},
     {"id": "acessos",        "label": "Usuários e Perfis",  "group": "Operações"},
 ]
@@ -367,7 +371,7 @@ DEFAULT_ACCESS_PROFILES: list[dict[str, Any]] = [
             "crm-agenda", "crm-clientes", "crm-tarefas", "crm-cotacoes", "crm-interacao", "placar-equipe", "biblioteca", "novidades", "sem-vendedor",
             "visitas", "prospeccao", "contatos", "reunioes", "feedback", "crm-pesquisa", "atividade",
             "resultados", "executivo", "vendedores", "unidades", "marcas", "devolucoes", "clientes", "cidades", "descontos", "calendario",
-            "mkt-acoes",
+            "mkt-acoes", "equipe-ferias", "equipe-metas",
         ],
         "data_scope": "unidade_consolidado",
         "can_manage_users": 0,
@@ -3966,6 +3970,40 @@ def current_role_and_unit(conn: sqlite3.Connection, company_id: int, person_name
 
 
 
+def equipe_ferias(conn: sqlite3.Connection, company_id: int, user: Any) -> dict[str, Any]:
+    """Férias e vendedores que o usuário pode lançar (gerente: só a unidade dele)."""
+    permitidas = crm_allowed_units_for_user(conn, user)
+    perm = {normalize_unit(u) for u in permitidas} if permitidas is not None else None
+    hoje = today_in_brazil().isoformat()
+    pessoas: dict[str, dict[str, str]] = {}
+    for r in conn.execute(
+            "SELECT person_name, base_unit, role_classification FROM people_records WHERE company_id = ? "
+            "AND is_active = 1 AND (valid_to IS NULL OR valid_to = '' OR date(valid_to) >= date(?)) "
+            "ORDER BY person_name", (company_id, hoje)).fetchall():
+        unidade = normalize_unit(r["base_unit"])
+        if perm is not None and unidade not in perm:
+            continue
+        if "VENDEDOR" not in normalize_upper(r["role_classification"] or ""):
+            continue
+        chave = person_key(r["person_name"])
+        if chave and chave not in pessoas:
+            pessoas[chave] = {"name": normalize_whitespace(r["person_name"]), "unit": unidade or "",
+                              "role": r["role_classification"] or ""}
+    ferias = []
+    for r in conn.execute("SELECT id, person_name, start_date, end_date, notes FROM vacations "
+                          "WHERE company_id = ? ORDER BY start_date DESC LIMIT 400", (company_id,)).fetchall():
+        p = pessoas.get(person_key(r["person_name"]))
+        unidade = p["unit"] if p else last_known_unit(conn, company_id, r["person_name"])
+        if perm is not None and unidade not in perm:
+            continue
+        ferias.append({"id": r["id"], "person_name": r["person_name"], "start_date": r["start_date"],
+                       "end_date": r["end_date"], "notes": r["notes"] or "", "unit": unidade or "",
+                       "current": r["start_date"] <= hoje <= r["end_date"],
+                       "future": r["start_date"] > hoje})
+    return {"people": sorted(pessoas.values(), key=lambda x: x["name"]), "vacations": ferias,
+            "units": sorted(perm) if perm is not None else None}
+
+
 def last_known_unit(conn: sqlite3.Connection, company_id: int, person_name: str) -> str | None:
     """Última unidade da pessoa, mesmo com a vigência encerrada (desligado).
 
@@ -6910,6 +6948,9 @@ def _calendar_reference_data(
         # Chave em maiúsculas: registros antigos podem ter sido digitados com
         # capitalização diferente da base de vendedores.
         vacations_by_person[normalize_upper(row["person_name"])].append(dict(row))
+        # Também pela chave da pessoa: o gerente lança "Thielly Henriques Rocha"
+        # e o faturamento chama "THIELLY HENRIQUES ROCHA (VENDAS)".
+        vacations_by_person["PK:" + person_key(row["person_name"])].append(dict(row))
     result = (holidays, dict(vacations_by_person))
     with _calendar_cache_lock:
         _calendar_cache[key] = result
@@ -6970,7 +7011,8 @@ def get_business_calendar(
     vacation_dates = set()
     vacations = []
     if seller_name:
-        for row in vacations_by_person.get(normalize_upper(seller_name), []):
+        for row in (vacations_by_person.get(normalize_upper(seller_name))
+                    or vacations_by_person.get("PK:" + person_key(seller_name), [])):
             vacations.append(dict(row))
             try:
                 _vs = date.fromisoformat(row["start_date"])
@@ -31917,6 +31959,29 @@ class AppHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _require_team_area(self, user: dict[str, Any] | None, modulo: str) -> bool:
+        """Área administrativa OU o módulo da equipe (férias/metas) no perfil."""
+        if not user:
+            return False
+        with closing(get_connection()) as conn:
+            profile = get_access_profile_for_user(conn, user)
+        if profile is not None and modulo in set(profile["modules"]):
+            return True
+        return self._require_admin_area(user)
+
+    def _require_person_in_scope(self, user: dict[str, Any] | None, person_name: str) -> bool:
+        """Gerente só mexe em quem é (ou foi, se desligado) da unidade dele."""
+        if not user:
+            return False
+        with closing(get_connection()) as conn:
+            scope = data_scope_for_user(conn, user)
+            if scope not in {"unidade", "unidade_consolidado"}:
+                return True
+            _, unidade = current_role_and_unit(conn, user["company_id"], person_name,
+                                               today_in_brazil().strftime("%Y-%m"))
+            unidade = normalize_unit(unidade) or last_known_unit(conn, user["company_id"], person_name)
+        return self._require_unit_allowed(user, unidade or "")
+
     def _require_unit_allowed(self, user: dict[str, Any] | None, unit_name: str | None) -> bool:
         """Impede gravar dados de unidade fora do vínculo do usuário."""
         if not user:
@@ -33112,9 +33177,18 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._set_headers(200)
                 self.wfile.write(payload)
                 return
+            if path == "/api/equipe/ferias":
+                user = self._require_auth()
+                if not user or not self._require_team_area(user, "equipe-ferias"):
+                    return
+                with closing(get_connection()) as conn:
+                    res = equipe_ferias(conn, user["company_id"], user)
+                self._set_headers(200)
+                self.wfile.write(json_dumps(res))
+                return
             if path == "/api/metas/painel":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-metas"):
                     return
                 with closing(get_connection()) as conn:
                     res = metas_painel(conn, user["company_id"], user)
@@ -33123,7 +33197,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/metas/sugestao":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-metas"):
                     return
                 consulta = parse_qs(parsed.query)
                 unidade = normalize_unit(consulta.get("unit", [""])[0])
@@ -34413,7 +34487,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path in ("/api/admin/goals/seller", "/api/admin/goals/unit"):
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(
+                        user, "equipe-metas" if path == "/api/admin/goals/seller" else "__nenhum__"):
                     return
                 # META DE UNIDADE É DO ADM. O gerente lança a meta individual da
                 # equipe dele; o número da unidade vem de cima. Tirar o
@@ -34450,6 +34525,8 @@ class AppHandler(BaseHTTPRequestHandler):
                             self.wfile.write(json_dumps({"error": "Vendedor obrigatório"}))
                             return
                         if not self._require_unit_allowed(user, base_unit):
+                            return
+                        if not self._require_person_in_scope(user, seller_name):
                             return
                         conn.execute(
                             """
@@ -34493,11 +34570,17 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/admin/goals/seller/delete":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-metas"):
                     return
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                 competence = normalize_whitespace(body.get("competence", ""))
                 seller_name = normalize_whitespace(body.get("seller_name", ""))
+                with closing(get_connection()) as conn:
+                    _meta = conn.execute(
+                        "SELECT base_unit FROM goals_seller WHERE company_id = ? AND competence = ? AND seller_name = ?",
+                        (user["company_id"], competence, seller_name)).fetchone()
+                if _meta and not self._require_unit_allowed(user, _meta["base_unit"]):
+                    return
                 with closing(get_connection()) as conn:
                     conn.execute(
                         "DELETE FROM goals_seller WHERE company_id = ? AND competence = ? AND seller_name = ?",
@@ -34678,7 +34761,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/admin/vacation":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-ferias"):
                     return
                 payload = self._read_json()
                 person_name = normalize_whitespace(payload.get("person_name") or "")
@@ -34688,6 +34771,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not person_name or not start_date or not end_date:
                     self._set_headers(400)
                     self.wfile.write(json_dumps({"error": "Nome, data inicial e data final são obrigatórios"}))
+                    return
+                if not self._require_person_in_scope(user, person_name):
                     return
                 with closing(get_connection()) as conn:
                     # Verificar sobreposição de datas com outras entradas do mesmo colaborador
@@ -34715,7 +34800,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/admin/vacation/update":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-ferias"):
                     return
                 payload = self._read_json()
                 vac_id = int(payload.get("id") or 0)
@@ -34726,6 +34811,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not vac_id or not person_name or not start_date or not end_date:
                     self._set_headers(400)
                     self.wfile.write(json_dumps({"error": "ID, nome, data inicial e data final são obrigatórios"}))
+                    return
+                if not self._require_person_in_scope(user, person_name):
+                    return
+                with closing(get_connection()) as _c:
+                    _ant = _c.execute("SELECT person_name FROM vacations WHERE id = ? AND company_id = ?",
+                                      (vac_id, user["company_id"])).fetchone()
+                if _ant and not self._require_person_in_scope(user, _ant["person_name"]):
                     return
                 with closing(get_connection()) as conn:
                     row = conn.execute("SELECT id FROM vacations WHERE id = ? AND company_id = ?", (vac_id, user["company_id"])).fetchone()
@@ -34746,13 +34838,18 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/admin/vacation/delete":
                 user = self._require_auth()
-                if not user or not self._require_admin_area(user):
+                if not user or not self._require_team_area(user, "equipe-ferias"):
                     return
                 payload = self._read_json()
                 vac_id = int(payload.get("id") or 0)
                 if not vac_id:
                     self._set_headers(400)
                     self.wfile.write(json_dumps({"error": "ID obrigatório"}))
+                    return
+                with closing(get_connection()) as _c:
+                    _ant = _c.execute("SELECT person_name FROM vacations WHERE id = ? AND company_id = ?",
+                                      (vac_id, user["company_id"])).fetchone()
+                if _ant and not self._require_person_in_scope(user, _ant["person_name"]):
                     return
                 with closing(get_connection()) as conn:
                     row = conn.execute("SELECT id FROM vacations WHERE id = ? AND company_id = ?", (vac_id, user["company_id"])).fetchone()

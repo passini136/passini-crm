@@ -6359,6 +6359,8 @@ async function refreshCurrentTab() {
     if (state.premio) state.premio.data = null;
     promises.push(premioLoad());
   }
+  if (tab === "equipe-ferias") { if (state.equipeFerias) state.equipeFerias.data = null; promises.push(equipeFeriasLoad()); }
+  if (tab === "equipe-metas") { state.metas = null; }
   if ((tab === "crm-agenda" || tab === "v2-premio") && crmV2() && !roleIsSeller()) {
     if (state.premioGer) state.premioGer.data = null;
     promises.push(premioGerLoad());
@@ -23050,6 +23052,8 @@ function topbarTitle() {
     "novidades":      { title: "Novidades",               description: "Peças, marcas e linhas que estrearam em vendas." },
     "sem-vendedor":   { title: "Clientes sem Vendedor",   description: "Clientes recorrentes que ninguém responde por eles." },
     "crm-interacao":  { title: "Interação CRM",           description: "Registro de interações com clientes." },
+    "equipe-ferias":  { title: "Férias da equipe",        description: "Lance as férias dos vendedores: a meta de ligações e o calendário de cada um passam a descontar esses dias." },
+    "equipe-metas":   { title: "Metas da equipe",         description: "Divida a meta da unidade entre os vendedores, mês a mês." },
     "v2-premio":      { title: "Minha Premiação",         description: "Regra 2027 — quanto você leva no ritmo de hoje e como cada número é calculado." },
     "mkt-acoes":      { title: "Ações de Marketing",      description: "Reunião mensal do Marketing com cada gerente e as ações da unidade, com evidência e resultado." },
     "crm-reforco":    { title: "Reforço do dia",          description: "Produtos e campanha que a equipe oferece hoje em todo contato." },
@@ -23501,7 +23505,8 @@ function dashboardView() {
   // com o mês.
   const TELAS_SEM_COMPETENCIA = ["diretoria", "contatos", "reunioes", "visitas", "prospeccao",
                                  "administracao", "acessos", "importacoes",
-                                 "meu-placar", "placar-equipe", "metas-vendedor", "mkt-acoes", "crm-reforco", "v2-premio"];
+                                 "meu-placar", "placar-equipe", "metas-vendedor", "mkt-acoes", "crm-reforco", "v2-premio",
+                                 "equipe-ferias", "equipe-metas"];
   // O vendedor não escolhe unidade nem vendedor (o escopo já força os dele),
   // mas precisa trocar de mês para acompanhar o próprio histórico.
   const sellerFilterBar = sellerRole && !isCrmTab ? `
@@ -23608,6 +23613,8 @@ function dashboardView() {
           ${state.activeTab === "crm-reforco"   ? reforcoView()        : ""}
           ${state.activeTab === "mkt-acoes"     ? mktView()            : ""}
           ${state.activeTab === "v2-premio"     ? v2PremioView()       : ""}
+          ${state.activeTab === "equipe-ferias" ? equipeFeriasView()   : ""}
+          ${state.activeTab === "equipe-metas"  ? equipeMetasView()    : ""}
           ${state.activeTab === "biblioteca"    ? bibliotecaView()     : ""}
           ${state.activeTab === "novidades"     ? novidadesView()      : ""}
           ${state.activeTab === "atividade"     ? atividadeView()      : ""}
@@ -26464,6 +26471,11 @@ function l27GruposObrigatorios(tem) {
         { id: "crm-clientes", title: "Carteiras", desc: "Clientes sem compra", icon: "👥" },
         { id: "sem-vendedor", title: "Clientes sem vendedor", desc: "PJ e recorrentes", icon: "🔍" },
       ]],
+      ["Operações", [
+        { id: "equipe-metas", title: "Metas da equipe", desc: "Dividir a meta da unidade", icon: "🎯" },
+        { id: "equipe-ferias", title: "Férias da equipe", desc: "Lançar e consultar", icon: "🏖️",
+          tag: state.equipeFerias?.data ? (() => { const n = state.equipeFerias.data.vacations.filter((v) => v.current).length; return n ? `${n} fora` : ""; })() : "" },
+      ]],
     ];
   }
   return grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
@@ -26483,6 +26495,8 @@ const L27_SVG = (() => {
     "crm-reforco": '<path d="M3 10v4h4l7 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/>',
     "mkt-acoes": '<path d="M12 2l3 7h7l-5.5 4 2 7-6.5-4.5L5.5 20l2-7L2 9h7z"/>',
     "sem-vendedor": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    "equipe-ferias": '<path d="M4 20h16M12 20V9M12 9c-3-4-7-3-8-1 3-1 5 0 8 1zM12 9c3-4 7-3 8-1-3-1-5 0-8 1z"/>',
+    "equipe-metas": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
     "v2-premio": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "meu-placar": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
     "placar-equipe": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8"/>',
@@ -27799,4 +27813,294 @@ function v2AbrirSemCompra() {
   state.crm.pagination.page = 1;
   switchTab("crm-clientes");
   loadCrmClients({ reason: "filter-change" });
+}
+
+// ─── V2 · Operações do gerente: férias e metas da equipe ────────────────────
+function equipeFeriasState() {
+  if (!state.equipeFerias) state.equipeFerias = { data: null, carregando: false, erro: "", form: null };
+  return state.equipeFerias;
+}
+
+async function equipeFeriasLoad() {
+  const f = equipeFeriasState();
+  if (f.carregando) return;
+  f.carregando = true;
+  try { f.data = await api("/api/equipe/ferias"); f.erro = ""; }
+  catch (e) { f.erro = e.message; }
+  finally { f.carregando = false; }
+  requestRender();
+}
+
+function equipeFeriasNova(id) {
+  const f = equipeFeriasState();
+  const r = id ? (f.data?.vacations || []).find((v) => v.id === id) : null;
+  f.form = r ? { ...r } : { id: null, person_name: "", start_date: "", end_date: "", notes: "" };
+  requestRender();
+}
+
+async function equipeFeriasSalvar(ev) {
+  ev.preventDefault();
+  const f = equipeFeriasState();
+  const val = (id) => document.getElementById(id)?.value?.trim() || "";
+  const corpo = { person_name: val("ef-pessoa"), start_date: val("ef-ini"), end_date: val("ef-fim"), notes: val("ef-obs") };
+  if (!corpo.person_name) return addMessage("error", "Escolha o vendedor.");
+  if (!corpo.start_date || !corpo.end_date) return addMessage("error", "Informe o primeiro e o último dia de férias.");
+  if (corpo.end_date < corpo.start_date) return addMessage("error", "O último dia não pode ser antes do primeiro.");
+  try {
+    if (f.form?.id) await api("/api/admin/vacation/update", { method: "POST", body: JSON.stringify({ id: f.form.id, ...corpo }) });
+    else await api("/api/admin/vacation", { method: "POST", body: JSON.stringify(corpo) });
+    addMessage("success", "Férias salvas. A meta de ligações e o calendário do vendedor já consideram esses dias.");
+    f.form = null;
+    await equipeFeriasLoad();
+  } catch (e) { addMessage("error", e.message); }
+}
+
+async function equipeFeriasExcluir(id, nome) {
+  if (!confirm(`Excluir as férias de ${nome}?`)) return;
+  try {
+    await api("/api/admin/vacation/delete", { method: "POST", body: JSON.stringify({ id }) });
+    addMessage("success", "Férias excluídas.");
+    await equipeFeriasLoad();
+  } catch (e) { addMessage("error", e.message); }
+}
+
+function dataBR(iso) { return iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : ""; }
+
+function diasCorridos(a, b) {
+  return Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000) + 1;
+}
+
+function equipeFeriasView() {
+  const f = equipeFeriasState();
+  if (!f.data) {
+    if (!f.carregando && !f.erro) equipeFeriasLoad();
+    return f.erro ? `<div class="message error">${escapeHtml(f.erro)}</div>` : `<div class="loader panel">Carregando férias…</div>`;
+  }
+  const d = f.data;
+  const agora = d.vacations.filter((v) => v.current);
+  const prox = d.vacations.filter((v) => v.future).reverse();
+  const antes = d.vacations.filter((v) => !v.current && !v.future).slice(0, 12);
+  const linha = (v) => `
+    <tr>
+      <td><b>${escapeHtml(v.person_name)}</b>${v.unit && !d.units ? ` <span class="text-small">${escapeHtml(v.unit)}</span>` : ""}</td>
+      <td>${dataBR(v.start_date)} a ${dataBR(v.end_date)}</td>
+      <td>${diasCorridos(v.start_date, v.end_date)} dias</td>
+      <td class="text-small">${escapeHtml(v.notes || "")}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="v2-mini" onclick="equipeFeriasNova(${Number(v.id)})">Editar</button>
+        <button class="v2-mini" onclick="equipeFeriasExcluir(${Number(v.id)}, '${jsAttr(v.person_name)}')">Excluir</button>
+      </td>
+    </tr>`;
+  const tabela = (titulo, lista, vazio) => `
+    <div class="v2-subt">${titulo}</div>
+    ${lista.length ? `<div class="table-wrap"><table class="v2-tabela"><tbody>${lista.map(linha).join("")}</tbody></table></div>`
+      : `<div class="text-small">${vazio}</div>`}`;
+  const fm = f.form;
+  const form = fm ? `
+    <form class="v2-side" onsubmit="equipeFeriasSalvar(event)" style="border:2px solid #f4c25f">
+      <h3 style="margin:0;font-size:16px">${fm.id ? "Editar férias" : "Lançar férias"}</h3>
+      <label class="text-small"><b>Vendedor</b>
+        <select id="ef-pessoa" required style="width:100%">
+          <option value="">Escolha…</option>
+          ${d.people.map((p) => `<option ${fm.person_name === p.name ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+          ${fm.person_name && !d.people.some((p) => p.name === fm.person_name) ? `<option selected>${escapeHtml(fm.person_name)}</option>` : ""}
+        </select></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <label class="text-small" style="flex:1"><b>Primeiro dia</b><input id="ef-ini" type="date" required value="${escapeHtml(fm.start_date || "")}" style="width:100%"></label>
+        <label class="text-small" style="flex:1"><b>Último dia</b><input id="ef-fim" type="date" required value="${escapeHtml(fm.end_date || "")}" style="width:100%"></label>
+      </div>
+      <label class="text-small"><b>Observação</b> (opcional)<input id="ef-obs" value="${escapeHtml(fm.notes || "")}" style="width:100%" placeholder="Ex.: quem cobre a carteira"></label>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary btn-sm" type="submit">Salvar</button>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="state.equipeFerias.form=null;requestRender()">Cancelar</button>
+      </div>
+    </form>` : "";
+  return `
+    <div class="stack v2-meudia">
+      <div class="v2-cols">
+        <section class="v2-hoje">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0">Férias da equipe</h3>
+            ${fm ? "" : `<button class="btn btn-primary btn-sm" onclick="equipeFeriasNova()">+ Lançar férias</button>`}
+          </div>
+          ${tabela("DE FÉRIAS AGORA", agora, "Ninguém de férias hoje.")}
+          ${tabela("PRÓXIMAS", prox, "Nenhuma férias marcada.")}
+          ${antes.length ? `<details class="v2-mais"><summary>Férias anteriores</summary>${tabela("", antes, "")}</details>` : ""}
+        </section>
+        <aside class="v2-aside">
+          ${form}
+          <section class="v2-side">
+            <div class="v2-eyebrow" style="color:#1e7d5f">POR QUE LANÇAR</div>
+            <div class="text-small">Os dias de férias saem da conta do vendedor: a meta de ligações do mês fica proporcional (arredondada para cima),
+              a meta de vendas sugerida considera os dias que ele trabalha e o calendário dele desconta esses dias.
+              A meta de positivação não muda.</div>
+          </section>
+        </aside>
+      </div>
+    </div>`;
+}
+
+// Metas: o gerente distribui a meta da unidade (que vem da diretoria) entre a equipe.
+function equipeMetasState() {
+  if (!state.equipeMetas) state.equipeMetas = { comp: "", unit: "", rascunho: {}, salvando: false };
+  return state.equipeMetas;
+}
+
+function equipeMetasUnidade() {
+  const d = state.metas;
+  if (!d?.units?.length) return null;
+  const m = equipeMetasState();
+  return d.units.find((u) => u.unit === m.unit) || d.units[0];
+}
+
+function equipeMetasComps() {
+  const d = state.metas;
+  const atual = d?.currentCompetence || hojeCompetencia();
+  const prox = (c, n) => { const [a, mm] = c.split("-").map(Number); const t = new Date(a, mm - 1 + n, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; };
+  return [atual, prox(atual, 1), prox(atual, 2)];
+}
+
+function parseValorBR(txt) {
+  const s = String(txt || "").replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".");
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function equipeMetasSoma() {
+  const un = equipeMetasUnidade(); const m = equipeMetasState();
+  if (!un) return { soma: 0, meta: null };
+  const comp = m.comp || equipeMetasComps()[0];
+  let soma = 0;
+  for (const v of un.sellers.filter((s) => s.active)) {
+    const k = v.seller;
+    const txt = m.rascunho[k];
+    const val = txt !== undefined ? parseValorBR(txt) : (v.months[comp]?.goal ?? 0);
+    soma += Number.isFinite(val) ? val : 0;
+  }
+  return { soma, meta: un.months[comp]?.goal ?? null };
+}
+
+function equipeMetasPintarSoma() {
+  const el = document.getElementById("em-soma");
+  if (el) el.innerHTML = equipeMetasSomaHtml();
+}
+
+function equipeMetasSomaHtml() {
+  const { soma, meta } = equipeMetasSoma();
+  if (meta === null) return `<span class="v2-chip warn">A diretoria ainda não lançou a meta da unidade neste mês</span> <span class="text-small">soma da equipe: ${currency(soma)}</span>`;
+  const gap = meta - soma;
+  const chip = Math.abs(gap) < 0.01 ? `<span class="v2-chip ok">✓ distribuída: bate com a meta da unidade</span>`
+    : gap > 0 ? `<span class="v2-chip warn">falta distribuir ${currency(gap)}</span>`
+    : `<span class="v2-chip bad">passou ${currency(-gap)} da meta da unidade</span>`;
+  return `${chip} <span class="text-small">meta da unidade ${currency(meta)} · soma da equipe ${currency(soma)}</span>`;
+}
+
+function equipeMetasDigitar(seller, valor) {
+  equipeMetasState().rascunho[seller] = valor;
+  equipeMetasPintarSoma();
+}
+
+function equipeMetasTrocar(campo, valor) {
+  const m = equipeMetasState();
+  m[campo] = valor; m.rascunho = {};
+  requestRender();
+}
+
+async function equipeMetasSugerir() {
+  const un = equipeMetasUnidade(); const m = equipeMetasState();
+  const comp = m.comp || equipeMetasComps()[0];
+  try {
+    const r = await api(`/api/metas/sugestao?${new URLSearchParams({ unit: un.unit, competence: comp })}`);
+    let n = 0;
+    for (const row of r.rows || []) {
+      if (row.suggested === null || row.suggested === undefined) continue;
+      if (!un.sellers.some((s) => s.seller === row.seller)) continue;
+      m.rascunho[row.seller] = String(Math.round(row.suggested * 100) / 100).replace(".", ",");
+      n += 1;
+    }
+    addMessage("success", n ? `Sugestão do CRM preenchida para ${n} vendedor(es). Ajuste o que quiser e clique em Salvar.` : "O CRM não tem sugestão para este mês.");
+    requestRender();
+  } catch (e) { addMessage("error", e.message); }
+}
+
+async function equipeMetasSalvar() {
+  const un = equipeMetasUnidade(); const m = equipeMetasState();
+  const comp = m.comp || equipeMetasComps()[0];
+  const alvos = Object.entries(m.rascunho);
+  if (!alvos.length) return addMessage("error", "Nenhuma meta alterada.");
+  for (const [, txt] of alvos) {
+    if (String(txt).trim() && !Number.isFinite(parseValorBR(txt))) return addMessage("error", `Valor inválido: ${txt}`);
+  }
+  m.salvando = true; requestRender();
+  let ok = 0; const erros = [];
+  for (const [seller, txt] of alvos) {
+    try {
+      if (!String(txt).trim()) {
+        await api("/api/admin/goals/seller/delete", { method: "POST", body: JSON.stringify({ competence: comp, seller_name: seller }) });
+      } else {
+        await api("/api/admin/goals/seller", { method: "POST", body: JSON.stringify({
+          competence: comp, seller_name: seller, base_unit: un.unit, revenue_goal: parseValorBR(txt) }) });
+      }
+      ok += 1;
+    } catch (e) { erros.push(`${seller}: ${e.message}`); }
+  }
+  m.salvando = false; m.rascunho = {};
+  state.metas = null;
+  addMessage(erros.length ? "error" : "success", erros.length ? `Salvas ${ok}; com erro: ${erros.join(" · ")}` : `${ok} meta(s) salva(s) para ${metaMesLabel(comp)}.`);
+  loadPainelMetas();
+}
+
+function equipeMetasView() {
+  if (!state.metas) {
+    if (!state.ui.loading.metas) loadPainelMetas();
+    return '<div class="loader panel">Carregando metas…</div>';
+  }
+  if (state.metas.error) return `<div class="message error">${escapeHtml(state.metas.error)}</div>`;
+  const un = equipeMetasUnidade();
+  if (!un) return `<div class="message">Nenhuma unidade no seu acesso.</div>`;
+  const m = equipeMetasState();
+  const comps = equipeMetasComps();
+  const comp = m.comp || comps[0];
+  const ativos = un.sellers.filter((s) => s.active);
+  return `
+    <div class="stack v2-meudia">
+      <section class="v2-hoje">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">Metas da equipe · ${escapeHtml(un.unit)}</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            ${state.metas.units.length > 1 ? `<label class="v2-filtro-item"><span>Unidade</span><select onchange="equipeMetasTrocar('unit', this.value)">
+              ${state.metas.units.map((u) => `<option ${u.unit === un.unit ? "selected" : ""}>${escapeHtml(u.unit)}</option>`).join("")}</select></label>` : ""}
+            <label class="v2-filtro-item"><span>Mês</span><select onchange="equipeMetasTrocar('comp', this.value)">
+              ${comps.map((c) => `<option value="${c}" ${c === comp ? "selected" : ""}>${escapeHtml(metaMesLabel(c))}</option>`).join("")}</select></label>
+          </div>
+        </div>
+        <div id="em-soma">${equipeMetasSomaHtml()}</div>
+        <div class="table-wrap"><table class="v2-tabela">
+          <thead><tr><th>Vendedor</th><th>Meta de vendas no mês (R$)</th><th>Mês anterior</th></tr></thead>
+          <tbody>
+            ${ativos.map((v) => {
+              const atual = v.months[comp]?.goal;
+              const txt = m.rascunho[v.seller] !== undefined ? m.rascunho[v.seller]
+                : (atual === null || atual === undefined ? "" : String(atual).replace(".", ","));
+              const [a, mm] = comp.split("-").map(Number);
+              const ant = `${mm === 1 ? a - 1 : a}-${String(mm === 1 ? 12 : mm - 1).padStart(2, "0")}`;
+              const pm = v.months[ant];
+              return `<tr>
+                <td><b>${escapeHtml(v.seller)}</b></td>
+                <td><input inputmode="decimal" value="${escapeHtml(txt)}" placeholder="sem meta"
+                     oninput="equipeMetasDigitar('${jsAttr(v.seller)}', this.value)" style="width:160px;text-align:right"></td>
+                <td class="text-small">${pm?.goal != null ? `meta ${currency(pm.goal)}` : "—"}${pm?.actual != null ? ` · vendeu ${currency(pm.actual)}` : ""}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" ${m.salvando ? "disabled" : ""} onclick="equipeMetasSalvar()">${m.salvando ? "Salvando…" : "Salvar metas"}</button>
+          <button class="btn btn-secondary btn-sm" onclick="equipeMetasSugerir()">💡 Preencher com a sugestão do CRM</button>
+        </div>
+        <div class="text-small">A meta da unidade vem da diretoria; aqui você divide entre a equipe. O ideal é a soma bater com a meta da unidade.
+          A sugestão usa os últimos 3 meses de cada vendedor e desconta as férias lançadas.</div>
+      </section>
+      <details class="v2-mais"><summary>Ver o ano inteiro (meta, realizado e atingimento por mês)</summary>${painelMetasView()}</details>
+    </div>`;
 }
