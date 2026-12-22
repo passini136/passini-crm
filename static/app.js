@@ -26216,8 +26216,13 @@ function crmV2() { return window.CRM_V2 === true; }
 
 /** Na V2, a diretoria escolhe ver o menu como vendedor ou como gerente. */
 function l27Previa() {
-  if (!crmV2() || !userCanManageUsers()) return "";
-  try { return localStorage.getItem(L27_PREVIA_KEY) || ""; } catch (_) { return ""; }
+  // O seletor "Menu da diretoria" (gerente x vendedor) foi retirado a pedido
+  // da diretoria (dez/2026). Quem tinha deixado "Menu do vendedor" escolhido
+  // ficaria preso nele sem ter onde voltar — então a escolha antiga é apagada
+  // e a prévia fica sempre no menu do gerente. Para ver o menu de um vendedor,
+  // o caminho é o "Ver como".
+  try { localStorage.removeItem(L27_PREVIA_KEY); } catch (_) { /* sem armazenamento */ }
+  return "";
 }
 
 function layout2027Ativo() {
@@ -26281,12 +26286,7 @@ function l27PreviaHtml() {
   const p = l27Previa();
   return `
     <div class="l27-previa ${p ? "on" : ""}">
-      <div class="l27-previa-tit">MENU DA DIRETORIA</div>
-      <select aria-label="Ver o menu como" onchange="l27SetPrevia(this.value)">
-        <option value="" ${p !== "vendedor" ? "selected" : ""}>Menu do gerente</option>
-        <option value="vendedor" ${p === "vendedor" ? "selected" : ""}>Menu do vendedor</option>
-      </select>
-      <div class="l27-previa-tit" style="margin-top:4px">VER COMO</div>
+      <div class="l27-previa-tit">VER COMO</div>
       ${l27VerComoSelect()}
       <button class="btn btn-ghost btn-sm" onclick="l27AbrirLiberacao()">Liberar por unidade</button>
     </div>`;
