@@ -29574,6 +29574,98 @@ def resumo_cotacoes(
     }
 
 
+def detalhe_cotacoes(
+    conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params: dict[str, Any]
+) -> dict[str, Any]:
+    """Cotação a cotação, para o gestor abrir um número do resumo.
+
+    O resumo diz QUANTO (24 fechadas, 5 perdidas, 7 sem desfecho); a reunião
+    precisa saber QUAIS: que cliente, que peça, por que perdeu. Mesmo recorte
+    do resumo — pelo dia da cotação (quoted_at), não do desfecho — para que o
+    número clicado e a lista que abre sejam sempre o mesmo conjunto.
+
+    Filtros: período (de/até), vendedor, situação e busca por cliente (nome ou
+    código). Vendedor só enxerga as próprias, como no resto do módulo.
+    """
+    hoje_d = today_in_brazil()
+    cid = user["company_id"]
+
+    def data(nome: str, padrao: str) -> str:
+        try:
+            return date.fromisoformat(normalize_whitespace(params.get(nome))[:10]).isoformat()
+        except ValueError:
+            return padrao
+
+    ate = data("ate", hoje_d.isoformat())
+    de = data("de", ate)
+    if de > ate:
+        de, ate = ate, de
+    if (date.fromisoformat(ate) - date.fromisoformat(de)).days > 366:
+        de = (date.fromisoformat(ate) - timedelta(days=366)).isoformat()
+
+    vendedor = "" if ctx["proprio"] else normalize_whitespace(params.get("seller"))
+    busca = normalize_whitespace(params.get("q"))
+
+    situacao = normalize_whitespace(params.get("situacao")).upper()
+    condicoes = {
+        "FECHOU": "status = 'FECHOU'",
+        "NAO_FECHOU": "status = 'NAO_FECHOU'",
+        "SEM_DESFECHO": "status NOT IN ('FECHOU', 'NAO_FECHOU')",
+        "NOVOS": "client_key LIKE 'P-%'",
+    }
+    # Os totais ignoram a situação (mostram o dia inteiro do recorte); a lista
+    # respeita. Assim o gestor vê "5 perdidas de 36" e não "5 de 5".
+    # Ordem dos parâmetros = ordem dos ? na string: escopo, datas, busca.
+    # Fora de ordem a consulta volta vazia sem erro nenhum.
+    f_escopo, a_escopo = _cotacao_filtro(ctx, vendedor, conn, cid)
+    # Acento dos dois lados: o cadastro tem "JOAO" e o gestor digita "João".
+    # sem_acento por linha é caro, mas aqui só roda nas cotações do período.
+    a_busca = [f"%{sql_sem_acento(busca)}%", f"%{busca}%"] if busca else []
+    base_sql = (f"FROM crm_quotes WHERE company_id = ? {f_escopo} "
+                f"AND substr(quoted_at, 1, 10) BETWEEN ? AND ? "
+                + (" AND (sem_acento(client_name) LIKE ? OR client_key LIKE ?)" if busca else ""))
+    base_args = [cid, *a_escopo, de, ate, *a_busca]
+
+    t = conn.execute(
+        f"""SELECT COUNT(*) total, SUM(status = 'FECHOU') fechou,
+                   SUM(status = 'NAO_FECHOU') perdeu,
+                   COUNT(DISTINCT client_key) clientes,
+                   COUNT(DISTINCT CASE WHEN client_key LIKE 'P-%' THEN client_key END) novos,
+                   SUM(CASE WHEN status = 'FECHOU' THEN COALESCE(approx_value, 0) END) valor_fechou,
+                   SUM(CASE WHEN status = 'NAO_FECHOU' THEN COALESCE(approx_value, 0) END) valor_perdeu
+              {base_sql}""", base_args).fetchone()
+    fechou, perdeu = int(t["fechou"] or 0), int(t["perdeu"] or 0)
+
+    motivos = [{"id": m["loss_reason"] or "",
+                "label": COTACAO_MOTIVOS.get(m["loss_reason"] or "", "Sem motivo"),
+                "total": int(m["n"])}
+               for m in conn.execute(
+                   f"""SELECT loss_reason, COUNT(*) n {base_sql} AND status = 'NAO_FECHOU'
+                        GROUP BY loss_reason ORDER BY n DESC""", base_args).fetchall()]
+
+    extra = f" AND {condicoes[situacao]}" if situacao in condicoes else ""
+    LIMITE = 500
+    rows = conn.execute(
+        f"SELECT * {base_sql}{extra} ORDER BY quoted_at DESC LIMIT {LIMITE + 1}",
+        base_args).fetchall()
+    hoje = hoje_d.isoformat()
+    itens = [_cotacao_dict(r, hoje) for r in rows[:LIMITE]]
+
+    return {
+        "de": de, "ate": ate, "hoje": hoje,
+        "seller": vendedor, "q": busca,
+        "situacao": situacao if situacao in condicoes else "",
+        "quotes": itens, "truncated": len(rows) > LIMITE, "limit": LIMITE,
+        "total": int(t["total"] or 0), "closed": fechou, "lost": perdeu,
+        "open": int(t["total"] or 0) - fechou - perdeu,
+        "clients": int(t["clientes"] or 0), "newClients": int(t["novos"] or 0),
+        "closedValue": round(float(t["valor_fechou"] or 0), 2),
+        "lostValue": round(float(t["valor_perdeu"] or 0), 2),
+        "lossPct": round(100 * perdeu / (fechou + perdeu), 1) if (fechou + perdeu) else None,
+        "reasons": motivos, "isSeller": ctx["proprio"],
+    }
+
+
 def carteira_para_cotacao(conn: sqlite3.Connection, user: Any, ctx: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     cid = user["company_id"]
     busca = normalize_whitespace(params.get("q"))
@@ -29957,6 +30049,8 @@ def rota_cotacoes(conn: sqlite3.Connection, user: Any, metodo: str, path: str, d
             return 200, encerradas_cotacoes(conn, user, ctx, dados)
         if metodo == "GET" and path == "/api/crm/quotes/summary":
             return 200, resumo_cotacoes(conn, user, ctx, dados)
+        if metodo == "GET" and path == "/api/crm/quotes/detail":
+            return 200, detalhe_cotacoes(conn, user, ctx, dados)
         if metodo == "GET" and path == "/api/crm/quotes/portfolio":
             return 200, carteira_para_cotacao(conn, user, ctx, dados)
         if path == "/api/crm/quotes/releases":

@@ -2496,3 +2496,10 @@ tbody tr:hover {
   background: #fff; border: 1px solid #dce6ee; border-radius: 999px; padding: 5px 5px 5px 12px; text-decoration: none; white-space: nowrap; }
 .crm-versao b { background: #0f3044; color: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
 .crm-versao.v1 b { background: #2f9e7d; }
+
+/* Detalhe do resumo de cotações (gestor) */
+.cot-det-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.cot-det-link:hover { color: var(--accent); }
+.cot-det { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafcff; }
+.cot-det-topo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.cot-det-busca { flex: 1; min-width: 220px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; }

@@ -24592,19 +24592,26 @@ function cotResumoHtml() {
   // "não perdeu nenhuma", que é diferente de "ainda não respondeu".
   const pct = (v) => (v === null || v === undefined
     ? `<span style="color:var(--muted)">—</span>` : `${v.toFixed(0)}%`);
-  const linha = (x, rotulo, destaque) => `
+  // Com `vend` (visão do gestor), nome e números viram atalho para o detalhe:
+  // clicar em "5" na coluna Perdeu abre exatamente essas 5 cotações.
+  const abre = (vend, situacao, conteudo, valor) => (vend && valor
+    ? `<a href="#" class="cot-det-link" data-seller="${escapeHtml(vend)}"
+         onclick="event.preventDefault();cotAbrirDetalhe(this.dataset.seller,'${situacao}')"
+         title="Ver as cotações">${conteudo}</a>`
+    : conteudo);
+  const linha = (x, rotulo, destaque, vend) => `
     <tr${destaque ? ' style="background:#eef4fa;font-weight:700"' : ""}>
-      <td>${rotulo}</td>
-      <td style="text-align:right">${number(x.total)}</td>
-      <td style="text-align:right;color:var(--good)">${number(x.fechou)}</td>
-      <td style="text-align:right;color:var(--bad)">${number(x.perdeu)}</td>
+      <td>${abre(vend, "", rotulo, 1)}</td>
+      <td style="text-align:right">${abre(vend, "", number(x.total), x.total)}</td>
+      <td style="text-align:right;color:var(--good)">${abre(vend, "FECHOU", number(x.fechou), x.fechou)}</td>
+      <td style="text-align:right;color:var(--bad)">${abre(vend, "NAO_FECHOU", number(x.perdeu), x.perdeu)}</td>
       <td style="text-align:right">${pct(x.lossPct)}</td>
       <td style="text-align:right">${x.semDesfecho
-        ? `<span style="color:#b06000;font-weight:700">${number(x.semDesfecho)}</span>`
+        ? abre(vend, "SEM_DESFECHO", `<span style="color:#b06000;font-weight:700">${number(x.semDesfecho)}</span>`, 1)
         : "0"}</td>
       <td style="text-align:right">${number(x.clientes)}</td>
       <td style="text-align:right">${x.novos
-        ? `<span style="color:var(--accent);font-weight:700">${number(x.novos)}</span>` : "0"}</td>
+        ? abre(vend, "NOVOS", `<span style="color:var(--accent);font-weight:700">${number(x.novos)}</span>`, 1) : "0"}</td>
     </tr>`;
 
   const cabecalho = `
@@ -24652,17 +24659,184 @@ function cotResumoHtml() {
       </select>
       <span class="text-small" style="color:var(--muted)">
         ${(r.porVendedor || []).length} vendedor(es) com cotação neste dia
+        · clique no vendedor ou num número para ver as cotações
       </span>
+      ${(r.porVendedor || []).length ? `<button class="btn btn-ghost btn-sm"
+        onclick="cotAbrirDetalhe('', '')">🔎 Ver todas / buscar cliente</button>` : ""}
     </div>
     <table class="table" style="margin:0">${cabecalho}
       <tbody>${(r.porVendedor || []).map((x) => linha(
-        x, escapeHtml(nomeVendedorCurto(x.seller_name)))).join("")
+        x, escapeHtml(nomeVendedorCurto(x.seller_name)), false, x.seller_name)).join("")
         || `<tr><td colspan="8" style="text-align:center;padding:16px;color:var(--muted)">
             Nenhuma cotação registrada neste dia.</td></tr>`}</tbody>
     </table>
     <div class="text-small" style="color:var(--muted);margin-top:8px">
       <strong>Sem desfecho</strong> é o que exige ação na reunião da manhã: a
       cotação ficou aberta e o cliente não teve resposta.
+    </div>
+    <div id="cot-resumo-det">${cotDetPainelHtml()}</div>`;
+}
+
+
+// ─── Detalhe do resumo (gestor) ──────────────────────────────────────────────
+// Abre a partir do resumo do dia: vendedor, situação e período já vêm do
+// clique. A busca e os filtros repintam SÓ a lista (#cot-det-res) — repintar o
+// painel inteiro tiraria o cursor do campo de busca no meio da digitação.
+
+const COT_DET_SITUACOES = [["", "Todas"], ["FECHOU", "Fechou"], ["NAO_FECHOU", "Perdeu"],
+                           ["SEM_DESFECHO", "Sem desfecho"], ["NOVOS", "Clientes novos"]];
+
+function cotAbrirDetalhe(seller, situacao) {
+  const s = cotState();
+  const dia = s.resumo?.dia || s.resumo?.hoje || "";
+  s.detF = { seller: seller || "", situacao: situacao || "", de: dia, ate: dia,
+             q: s.detF?.q || "" };
+  s.detAberto = true;
+  s.detR = null;
+  const el = document.getElementById("cot-resumo-det");
+  if (el) el.innerHTML = cotDetPainelHtml();
+  cotLoadDetalhe();
+  setTimeout(() => document.getElementById("cot-resumo-det")
+    ?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+}
+
+function cotFecharDetalhe() {
+  const s = cotState();
+  s.detAberto = false;
+  const el = document.getElementById("cot-resumo-det");
+  if (el) el.innerHTML = "";
+}
+
+function cotDetFiltro(campo, valor) {
+  const s = cotState();
+  s.detF = { ...(s.detF || {}), [campo]: valor };
+  clearTimeout(cotDetTimer);
+  // Digitação espera o usuário parar; select e data respondem na hora.
+  cotDetTimer = setTimeout(() => cotLoadDetalhe(), campo === "q" ? 400 : 0);
+}
+let cotDetTimer = null;
+
+async function cotLoadDetalhe() {
+  const s = cotState();
+  const f = s.detF || {};
+  const pedido = (s._pedidoDet = (s._pedidoDet || 0) + 1);
+  s.detCarregando = true;
+  const pintar = () => {
+    const el = document.getElementById("cot-det-res");
+    if (el) el.innerHTML = cotDetResHtml();
+  };
+  pintar();
+  try {
+    const q = new URLSearchParams();
+    ["seller", "situacao", "de", "ate", "q"].forEach((k) => { if (f[k]) q.set(k, f[k]); });
+    const r = await api(`/api/crm/quotes/detail?${q}`);
+    if (pedido !== s._pedidoDet) return;
+    s.detR = r;
+  } catch (e) {
+    if (pedido !== s._pedidoDet) return;
+    s.detR = { erro: e.message };
+  } finally {
+    if (pedido === s._pedidoDet) {
+      s.detCarregando = false;
+      pintar();
+    }
+  }
+}
+
+function cotDetPainelHtml() {
+  const s = cotState();
+  if (!s.detAberto) return "";
+  const f = s.detF || {};
+  const nomes = (s.resumo?.porVendedor || []).map((x) => x.seller_name);
+  if (f.seller && !nomes.includes(f.seller)) nomes.unshift(f.seller);
+  const opt = (v, l, atual) => `<option value="${escapeHtml(v)}" ${v === atual ? "selected" : ""}>${escapeHtml(l)}</option>`;
+  return `
+    <div class="cot-det">
+      <div class="cot-det-topo">
+        <strong>Detalhe das cotações</strong>
+        <button class="btn btn-ghost btn-sm" onclick="cotFecharDetalhe()">Fechar ✕</button>
+      </div>
+      <div class="cot-enc-filtros">
+        <select onchange="cotDetFiltro('seller', this.value)">
+          ${opt("", "Todos os vendedores", f.seller)}
+          ${nomes.map((n) => opt(n, nomeVendedorCurto(n), f.seller)).join("")}
+        </select>
+        <select onchange="cotDetFiltro('situacao', this.value)">
+          ${COT_DET_SITUACOES.map(([v, l]) => opt(v, l, f.situacao)).join("")}
+        </select>
+        <label>de <input type="date" value="${escapeHtml(f.de || "")}"
+               onchange="cotDetFiltro('de', this.value)"></label>
+        <label>até <input type="date" value="${escapeHtml(f.ate || "")}"
+               onchange="cotDetFiltro('ate', this.value)"></label>
+        <input type="search" class="cot-det-busca" autocomplete="off"
+               placeholder="Buscar cliente por nome ou código"
+               value="${escapeHtml(f.q || "")}" oninput="cotDetFiltro('q', this.value)">
+      </div>
+      <div id="cot-det-res">${cotDetResHtml()}</div>
+    </div>`;
+}
+
+function cotDetResHtml() {
+  const s = cotState();
+  const r = s.detR;
+  if (!r) return `<div class="cot-vazio">${s.detCarregando ? "Apurando…" : ""}</div>`;
+  if (r.erro) return `<div class="message error">${escapeHtml(r.erro)}</div>`;
+  const reais = (v) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
+  const periodo = r.de === r.ate ? cotDataBR(r.de) : `${cotDataBR(r.de)} a ${cotDataBR(r.ate)}`;
+  const placar = `
+    <div class="cot-enc-placar">
+      <span>${periodo}${s.detCarregando ? " · apurando…" : ""}</span>
+      <span><b>${number(r.total)}</b> cotações</span>
+      <span class="ok"><b>${number(r.closed)}</b> fecharam${r.closedValue ? ` (${reais(r.closedValue)})` : ""}</span>
+      <span class="ruim"><b>${number(r.lost)}</b> perdidas${r.lostValue ? ` (${reais(r.lostValue)})` : ""}</span>
+      <span><b>${r.lossPct == null ? "—" : `${r.lossPct.toFixed(0)}%`}</b> de perda</span>
+      <span><b>${number(r.open)}</b> sem desfecho</span>
+      <span><b>${number(r.clients)}</b> cliente(s), ${number(r.newClients)} novo(s)</span>
+    </div>`;
+  const motivos = (r.reasons || []).length
+    ? `<div class="cot-enc-motivos">Motivos de perda: ${r.reasons.map((m) =>
+        `<span>${escapeHtml(m.label)} <b>${m.total}</b></span>`).join("")}</div>` : "";
+  if (!r.quotes.length) {
+    return `${placar}${motivos}<div class="cot-vazio">Nenhuma cotação com esses filtros.</div>`;
+  }
+  const situacao = (q) => q.status === "FECHOU"
+    ? `<span class="cot-tag cot-tag-sim">✔ Fechou</span>`
+    : q.status === "NAO_FECHOU"
+      ? `<span class="cot-tag cot-tag-nao">✖ Perdeu</span>`
+      : `<span class="cot-tag" style="background:#fff3e0;color:#b06000">${q.pending ? "⚠ Sem desfecho" : "Aberta"}</span>`;
+  const quando = (iso) => {
+    const t = String(iso || "");
+    return t ? `${cotDataBR(t)} ${t.slice(11, 16)}` : "";
+  };
+  const linhas = r.quotes.map((q) => {
+    const novo = String(q.clientKey || "").startsWith("P-");
+    return `
+    <tr>
+      <td style="white-space:nowrap">${quando(q.quotedAt)}</td>
+      ${r.seller ? "" : `<td>${escapeHtml(nomeVendedorCurto(q.sellerName))}</td>`}
+      <td><b>${escapeHtml(q.clientName)}</b>
+        <span class="text-small" style="color:var(--muted)">${novo
+          ? `<span style="color:var(--accent);font-weight:700">novo</span>` : escapeHtml(q.clientKey)}</span></td>
+      <td style="white-space:nowrap">${cotCanal(q.channel)}</td>
+      <td style="white-space:nowrap">${situacao(q)}</td>
+      <td>${escapeHtml(q.lossLabel || "")}</td>
+      <td>${q.itemHint ? `🔧 ${escapeHtml(q.itemHint)}` : ""}</td>
+      <td style="text-align:right;white-space:nowrap">${q.approxValue ? reais(q.approxValue) : ""}</td>
+      <td style="white-space:nowrap">${q.decidedAt ? quando(q.decidedAt) : ""}</td>
+    </tr>`;
+  }).join("");
+  const corte = r.truncated
+    ? `<div class="cot-vazio">Mostrando as ${r.limit} mais recentes. Diminua o período para ver o resto.</div>` : "";
+  return `${placar}${motivos}${corte}
+    <div style="overflow-x:auto">
+      <table class="table" style="margin:0">
+        <thead><tr>
+          <th>Cotada em</th>${r.seller ? "" : "<th>Vendedor</th>"}<th>Cliente</th><th>Canal</th>
+          <th>Situação</th><th>Motivo da perda</th><th>Peça / anotação</th>
+          <th style="text-align:right">Valor aprox.</th><th>Desfecho em</th>
+        </tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
     </div>`;
 }
 
