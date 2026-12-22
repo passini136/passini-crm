@@ -7673,6 +7673,16 @@ def list_meetings(
         # desligar o filtro e abria tudo — foi o que aconteceu com a Matriz.
         if allowed is not None:
             eu = normalize_upper(meeting_person_identity(user))
+            # Ata publicada em que ele CONSTA como participante também é dele,
+            # seja de que unidade for. Sem isso, a diretoria convoca os gerentes
+            # para uma reunião da Matriz, o aviso de ciência aparece (ele conta
+            # pela presença) e a ata some da lista (que filtrava só por
+            # unidade): o gerente é cobrado por algo que não consegue abrir.
+            participei = (
+                "EXISTS (SELECT 1 FROM meeting_participants pp"
+                "         WHERE pp.meeting_id = m.id AND m.status = 'PUBLICADA'"
+                f"          AND (pp.user_id = ? OR pp.person_key IN ({marcadores_chave})))"
+            )
             if allowed:
                 marcadores = ",".join("?" for _ in allowed)
                 sql += (
@@ -7680,13 +7690,16 @@ def list_meetings(
                     f"    m.unit_name IN ({marcadores})"          # a unidade dele
                     "     OR m.visibility = 'EMPRESA'"            # liberada pelo autor
                     "     OR UPPER(m.organizer_name) = ?"         # ata que ele mesmo conduziu
+                    f"    OR {participei}"                        # ata em que ele esteve
                     ")"
                 )
                 params.extend(allowed)
                 params.append(eu)
             else:
-                sql += " AND (m.visibility = 'EMPRESA' OR UPPER(m.organizer_name) = ?)"
+                sql += f" AND (m.visibility = 'EMPRESA' OR UPPER(m.organizer_name) = ? OR {participei})"
                 params.append(eu)
+            params.append(user["id"])
+            params.extend(minhas_chaves)
             # Rascunho é trabalho em andamento: só o autor vê.
             sql += " AND (m.status <> 'RASCUNHO' OR UPPER(m.organizer_name) = ?)"
             params.append(eu)

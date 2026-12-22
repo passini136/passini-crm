@@ -14514,6 +14514,13 @@ function irParaPendencia(aba) {
   switchTab(aba);
 }
 
+// Do aviso direto para a ata: a pessoa não precisa procurar na lista.
+function irParaAta(meetingId) {
+  state.ui.pendenciaAberta = false;
+  switchTab("reunioes");
+  abrirAta(meetingId);
+}
+
 function pendenciasModal() {
   if (!state.ui.pendenciaAberta) return "";
   const p = state.pendencias;
@@ -14536,8 +14543,9 @@ function pendenciasModal() {
             </div>
             <div class="timeline-list">
               ${atas.slice(0, 6).map((m) => `
-                <div class="timeline-item">
-                  <strong>${escapeHtml(m.title)}</strong>
+                <div class="timeline-item" style="cursor:pointer" title="Abrir a ata"
+                     onclick="irParaAta(${Number(m.id)})">
+                  <strong style="text-decoration:underline">${escapeHtml(m.title)}</strong>
                   <div class="text-small" style="color:var(--muted)">
                     ${escapeHtml(dataBr((m.occurredAt || "").slice(0, 10)))}
                     ${m.unitName ? ` · ${escapeHtml(m.unitName)}` : ""}
