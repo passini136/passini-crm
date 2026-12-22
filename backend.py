@@ -28817,6 +28817,49 @@ def resultados_causas(
     return causas
 
 
+def pessoas_desligadas_hoje(conn: sqlite3.Connection, company_id: int) -> set[str]:
+    """Chaves (person_key) de quem não trabalha mais aqui HOJE.
+
+    Duas fontes, vale a que chegar primeiro: nenhuma vigência aberta em
+    people_records, ou conta de acesso desativada. Usada por todo painel "do
+    dia" (Missão do Dia, Equipe hoje da V2) — antes a regra morava só na
+    Missão do Dia e a tela da V2 continuava listando quem já tinha saído.
+    """
+    _hoje = date.today().isoformat()
+    _por_pessoa: dict[str, list[str | None]] = defaultdict(list)
+    for r in conn.execute(
+        "SELECT person_name, valid_to FROM people_records WHERE company_id = ?",
+            (company_id,)).fetchall():
+        if r["person_name"]:
+            _por_pessoa[person_key(normalize_whitespace(r["person_name"]))].append(
+                str(r["valid_to"])[:10] if r["valid_to"] else None)
+    desligados = {
+        chave for chave, fins in _por_pessoa.items()
+        if fins and all(f for f in fins) and max(fins) < _hoje  # type: ignore[type-var]
+    }
+
+    # SEGUNDA FONTE: conta de acesso desativada.
+    #
+    # O processo do Felipe é desativar o usuário E lançar a vigência. Ler as
+    # duas fontes cobre o esquecimento de qualquer uma delas — e o risco de
+    # sobra é pequeno, porque nenhum vendedor ativo trabalha com login
+    # desativado. A vigência continua sendo a fonte de meta e apuração; aqui,
+    # que é a cobrança do dia, vale o que chegar primeiro.
+    # SEM filtro por company_id: existe conta com company_id nulo ou divergente,
+    # e filtrar fazia a conta desativada passar despercebida — o desligamento
+    # não surtia efeito e ninguém entendia por quê. A instalação é de uma
+    # empresa só, e o casamento aqui é por NOME, então não há risco de misturar.
+    for r in conn.execute(
+        "SELECT linked_person_name, full_name FROM users WHERE is_active = 0"
+    ).fetchall():
+        for nome in (r["linked_person_name"], r["full_name"]):
+            chave = person_key(normalize_whitespace(nome)) if nome else ""
+            if chave:
+                desligados.add(chave)
+
+    return desligados
+
+
 def compute_team_activity_today(
     conn: sqlite3.Connection, company_id: int, user: sqlite3.Row
 ) -> dict[str, Any]:
@@ -28939,37 +28982,7 @@ def compute_team_activity_today(
     # E a comparação é contra HOJE, não contra o início da competência: a régua
     # do `classify_seller` olha o começo do mês, o que faz sentido lá (quem saiu
     # dia 15 teve meta e resultado naquele mês). Aqui o painel é do DIA.
-    _hoje = date.today().isoformat()
-    _por_pessoa: dict[str, list[str | None]] = defaultdict(list)
-    for r in conn.execute(
-        "SELECT person_name, valid_to FROM people_records WHERE company_id = ?",
-            (company_id,)).fetchall():
-        if r["person_name"]:
-            _por_pessoa[person_key(normalize_whitespace(r["person_name"]))].append(
-                str(r["valid_to"])[:10] if r["valid_to"] else None)
-    desligados = {
-        chave for chave, fins in _por_pessoa.items()
-        if fins and all(f for f in fins) and max(fins) < _hoje  # type: ignore[type-var]
-    }
-
-    # SEGUNDA FONTE: conta de acesso desativada.
-    #
-    # O processo do Felipe é desativar o usuário E lançar a vigência. Ler as
-    # duas fontes cobre o esquecimento de qualquer uma delas — e o risco de
-    # sobra é pequeno, porque nenhum vendedor ativo trabalha com login
-    # desativado. A vigência continua sendo a fonte de meta e apuração; aqui,
-    # que é a cobrança do dia, vale o que chegar primeiro.
-    # SEM filtro por company_id: existe conta com company_id nulo ou divergente,
-    # e filtrar fazia a conta desativada passar despercebida — o desligamento
-    # não surtia efeito e ninguém entendia por quê. A instalação é de uma
-    # empresa só, e o casamento aqui é por NOME, então não há risco de misturar.
-    for r in conn.execute(
-        "SELECT linked_person_name, full_name FROM users WHERE is_active = 0"
-    ).fetchall():
-        for nome in (r["linked_person_name"], r["full_name"]):
-            chave = person_key(normalize_whitespace(nome)) if nome else ""
-            if chave:
-                desligados.add(chave)
+    desligados = pessoas_desligadas_hoje(conn, company_id)
 
     results = []
     for row in list(seller_rows) + sem_meta:
@@ -31536,9 +31549,14 @@ def premio_gerente(conn: sqlite3.Connection, cid: int, unidade: str, comp: str, 
     markup = float(markup) if markup is not None else None
 
     gk = person_key(gerente) if gerente else ""
+    # Mês em andamento: quem já saiu não está na equipe de hoje nem conta no
+    # denominador dos pilares do gerente (ligações e positivação "x de n").
+    # Mês fechado fica como foi: ele trabalhou naquele mês.
+    fora = set() if fechado else pessoas_desligadas_hoje(conn, cid)
     vendedores = [r.get("sellerName") for r in dados.get("sellerRanking", []) or []
                   if normalize_unit(r.get("baseUnit")) == unidade and r.get("sellerName")
-                  and person_key(r.get("sellerName")) != gk]
+                  and person_key(r.get("sellerName")) != gk
+                  and person_key(r.get("sellerName")) not in fora]
     equipe = []
     for v in vendedores:
         try:
