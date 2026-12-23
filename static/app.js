@@ -984,6 +984,8 @@ async function loadCrmData() {
 }
 
 async function loadCrmClients({ renderAfterLoad = true, reason = "reload", pageAdjusted = false } = {}) {
+  // Esta carga usa os filtros como estão agora: nada mais fica pendente.
+  state.crm.filtrosPendentes = false;
   const query = new URLSearchParams();
   const filters = state.crm.crmClientFilters || {};
   // Filtros CRM têm precedência sobre filtros globais de unidade/vendedor
@@ -1050,6 +1052,7 @@ function sellersForCrmFilter() {
 // Atualiza filtro sem disparar busca — usada pelos selects
 function updateCrmClientFilter(key, value) {
   state.crm.crmClientFilters[key] = value;
+  state.crm.filtrosPendentes = true;   // só vale depois do "Filtrar"
   if (key === "unit") {
     const available = sellersForCrmFilter();
     if (state.crm.crmClientFilters.seller && !available.includes(state.crm.crmClientFilters.seller)) {
@@ -1104,6 +1107,7 @@ async function setCrmClientPageSize(pageSize) {
 }
 
 async function runCrmClientSearch() {
+  state.crm.filtrosPendentes = false;
   state.crm.pagination.page = 1;
   await loadCrmClients({ reason: "filter-change" });
 }
@@ -17536,7 +17540,7 @@ function crmFilterToolbar() {
         })()}
         <div class="field">
           <label>Ordenar por</label>
-          <select onchange="setCrmClientFilter('sortBy', this.value)">
+          <select onchange="updateCrmClientFilter('sortBy', this.value)">
             ${[["", "Prioridade (padrão)"], ["MES", "Maior venda no mês"], ["MEDIA", "Maior média (3 meses)"],
                ["ANO", "Maior em 12 meses"], ["MES_MENOR", "Menor venda no mês"]]
               .map(([v, t]) => `<option value="${v}" ${(filters.sortBy || "") === v ? "selected" : ""}>${t}</option>`).join("")}
@@ -17544,7 +17548,7 @@ function crmFilterToolbar() {
         </div>
         <div class="field">
           <label>Por página</label>
-          <select onchange="setCrmClientPageSize(this.value)">
+          <select onchange="state.crm.pagination.pageSize = Number(this.value || 50); state.crm.filtrosPendentes = true; requestRender()">
             <option value="25" ${pagination.pageSize === 25 ? "selected" : ""}>25</option>
             <option value="50" ${pagination.pageSize === 50 ? "selected" : ""}>50</option>
             <option value="100" ${pagination.pageSize === 100 ? "selected" : ""}>100</option>
@@ -17552,6 +17556,7 @@ function crmFilterToolbar() {
         </div>
         <div class="field" style="display:flex;align-items:flex-end;gap:8px">
           <button class="btn btn-primary" onclick="runCrmClientSearch()">Filtrar</button>
+          ${state.crm.filtrosPendentes ? `<span class="text-small" style="color:#9a5b0e;font-weight:700">Filtros alterados — clique em Filtrar para aplicar</span>` : ""}
         </div>
       </div>
       <div class="crm-pagination-bar">
