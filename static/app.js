@@ -7392,7 +7392,7 @@ function painelMetasView() {
     const cor = m.attainmentPct >= 95 ? "var(--good)"
       : m.attainmentPct >= 80 ? "#b06000" : "var(--bad)";
     return `<div class="text-small" style="color:${cor};font-weight:700">
-      ${m.attainmentPct.toFixed(0)}%</div>`;
+      ${m.attainmentPct.toFixed(2).replace(".", ",")}%</div>`;
   };
 
   return `
@@ -7493,7 +7493,7 @@ function painelMetasView() {
                           <div class="text-small" style="font-weight:700;color:${
                             m.attainmentPct >= 95 ? "var(--good)"
                             : m.attainmentPct >= 80 ? "#b06000" : "var(--bad)"}">
-                            ${m.attainmentPct.toFixed(0)}%</div>`}
+                            ${m.attainmentPct.toFixed(2).replace(".", ",")}%</div>`}
                       </td>`;
                     }).join("")}
                   </tr>`).join("")}
@@ -27401,11 +27401,15 @@ function premioDados() {
   return p.data;
 }
 
+/** % com duas casas e vírgula (94,83%). Arredondar para 95% ao lado de um
+ *  aviso "abaixo de 95%" fazia parecer erro da regra. */
+function v2Pct(v) { return `${Number(v || 0).toFixed(2).replace(".", ",")}%`; }
+
 function v2Chave(c) {
   const ok = c.ok;
   let valor, meta, chip;
   if (c.id === "vendas") {
-    valor = `${Math.round(c.value)}%`;
+    valor = v2Pct(c.value);
     meta = c.hasGoal ? c.detail : "sem meta cadastrada no mês";
     chip = ok ? "✓ no ritmo" : "abaixo de 95%";
   } else if (c.id === "positivacao" && c.noData) {
@@ -27418,7 +27422,7 @@ function v2Chave(c) {
     chip = ok ? "✓ destravada" : `faltam ${c.missing}`;
   } else {
     valor = `${c.value} de ${c.goal}`;
-    meta = `${Math.round(c.pct)}% → ${c.step ? `paga o degrau de ${c.step}%` : "abaixo de 50% não paga"}`;
+    meta = `${v2Pct(c.pct)} → ${c.step ? `paga o degrau de ${c.step}%` : "abaixo de 50% não paga"}`;
     chip = ok ? "✓ acima de 50%" : "abaixo de 50%";
   }
   return `
@@ -27479,7 +27483,7 @@ function v2MetaUnidadeHtml(u) {
   return `
     <section class="v2-side" aria-label="Meta da unidade">
       <div class="v2-eyebrow" style="color:#1e7d5f">META DA UNIDADE · ${escapeHtml(u.unit)}</div>
-      <div class="v2-big">${Math.round(u.pct)}% <span class="text-small">${u.closed ? "realizado" : "projeção"}</span></div>
+      <div class="v2-big">${v2Pct(u.pct)} <span class="text-small">${u.closed ? "realizado" : "projeção"}</span></div>
       <div class="v2-bar"><div style="width:${Math.min(100, u.pct)}%"></div></div>
       <div class="text-small">${u.hit ? `Meta batida: cada um da unidade ganha <b>${currency(u.perPerson)}</b>.`
         : `${u.closed ? "Ficaram faltando" : "No ritmo, faltam"} <b>${currency(u.missing)}</b> para ${u.people ? `as ${u.people} pessoas da unidade` : "cada um da unidade"} ganhar${u.people ? "em" : ""} <b>${currency(u.perPerson)}</b>${u.people ? " cada" : ""}.`}</div>
@@ -27601,12 +27605,12 @@ function premioGerTrocarUnidade(u) {
 }
 
 function v2PilarHtml(p) {
-  const n = Math.round(p.score * 100);
+  const n = Math.round(p.score * 10000) / 100;
   const cls = n >= 100 ? "ok" : n > 0 ? "meio" : "zero";
   return `
     <div class="v2-pilar ${cls}">
       <div class="v2-pilar-top"><span>${escapeHtml(p.label)}</span><span class="v2-peso">${p.weight}%</span></div>
-      <div class="v2-pilar-val">${n}%</div>
+      <div class="v2-pilar-val">${String(n).replace(".", ",")}%</div>
       <div class="v2-bar"><div style="width:${Math.min(100, n)}%"></div></div>
       <div class="v2-pilar-det">${escapeHtml(p.detail)}</div>
     </div>`;
@@ -27620,9 +27624,9 @@ function v2PremioGerenteHtml(d, completo = false) {
   }
   const mes = competenceLabel(d.competence);
   const multTxt = d.multiplier ? `${Math.round(d.multiplier * 100)}%` : "0%";
-  const mk = d.markup != null ? d.markup.toFixed(2).replace(".", ",") : "—";
+  const mk = d.markup != null ? d.markup.toFixed(3).replace(".", ",") : "—";
   const gatilhos = `
-    <span class="v2-chip ${d.gates.sales ? "ok" : "warn"}">Unidade ${Math.round(d.sales.pct)}% ${d.closed ? "" : "na projeção"} ${d.gates.sales ? "✓" : "· precisa 95%"}</span>
+    <span class="v2-chip ${d.gates.sales ? "ok" : "warn"}">Unidade ${v2Pct(d.sales.pct)} ${d.closed ? "" : "na projeção"} ${d.gates.sales ? "✓" : "· precisa 95%"}</span>
     <span class="v2-chip ${d.gates.margin ? "ok" : "warn"}">Markup ${mk} ${d.gates.margin ? "✓" : "· precisa 1,47"}</span>`;
   const titulo = d.unlocked ? `No ritmo de hoje: ${currency(d.prize)}` : "Gatilho ainda não destravado";
   const frase = d.unlocked
@@ -27640,7 +27644,7 @@ function v2PremioGerenteHtml(d, completo = false) {
         <div class="v2-premio-faixa">
           <div class="text-small">Base da unidade</div>
           <div class="v2-premio-faixa-val">${currency(d.base)}</div>
-          <div class="text-small">multiplicador hoje: ${multTxt} · pilares: ${Math.round(d.pillarsSum * 100)}%</div>
+          <div class="text-small">multiplicador hoje: ${multTxt} · pilares: ${v2Pct(d.pillarsSum * 100)}</div>
         </div>
       </div>
       <div class="v2-pilares">${d.pillars.map(v2PilarHtml).join("")}</div>
@@ -27651,7 +27655,7 @@ function v2PremioGerenteHtml(d, completo = false) {
             <li>Primeiro, duas portas precisam abrir: a unidade chegar a 95% da meta (durante o mês vale a projeção) e o markup ficar em 1,47 ou mais.</li>
             <li>Portas abertas, o prêmio é: <b>base × multiplicador × pilares</b>.</li>
             <li>A base depende do tamanho da unidade: até R$ 900 mil = R$ 1.000; até R$ 1,7 mi = R$ 1.200; até R$ 2,3 mi = R$ 1.400; acima = R$ 1.700.</li>
-            <li>O multiplicador vem da meta: 95% a 99% = metade; 100% a 109% = inteiro; 110% ou mais = uma vez e meia.</li>
+            <li>O multiplicador vem da meta: de 95% até 99,99% = metade; de 100% até 109,99% = inteiro; 110% ou mais = uma vez e meia.</li>
             <li>Os pilares somam até 100%: margem 50%, ligações da equipe 15%, positivação da equipe 15%, ritos 10% (reunião semanal e feedback do mês) e contatos estratégicos 10% (seus contatos com os até 20 clientes da sua lista).</li>
           </ul>
         </div>` : ""}
@@ -27670,7 +27674,7 @@ function v2EquipeTabelaHtml(d) {
         <td class="${e.yesterday == null ? "" : cor(e.yesterday >= e.dailyGoal, e.yesterday > 0)}">${e.yesterday == null ? "—" : `${e.yesterday} / ${e.dailyGoal}`}</td>
         <td class="${cor(e.calls >= e.callsGoal, e.callsPct >= 50)}">${e.calls} / ${e.callsGoal}</td>
         <td class="${cor(e.positive >= e.positiveGoal, e.positive >= e.positiveGoal * 0.8)}">${e.positive} / ${e.positiveGoal}</td>
-        <td class="${cor(e.salesPct >= 100, e.salesPct >= 95)}">${Math.round(e.salesPct)}%</td>
+        <td class="${cor(e.salesPct >= 100, e.salesPct >= 95)}">${v2Pct(e.salesPct)}</td>
         <td><span class="v2-keys">${chaves}</span> <span class="text-small">${e.unlocked}/3</span></td>
       </tr>`;
   }).join("");

@@ -28215,7 +28215,7 @@ def metas_painel(
                 por_mes[c] = {
                     "goal": round(m["goal"], 2) if m else None,
                     "actual": round(real, 2) if real is not None else None,
-                    "attainmentPct": (round(100 * real / m["goal"], 1)
+                    "attainmentPct": (round(100 * real / m["goal"], 2)
                                       if m and m["goal"] and real is not None else None),
                 }
             linhas_vend.append({"seller": nome, "months": por_mes,
@@ -28230,7 +28230,7 @@ def metas_painel(
             por_mes_un[c] = {
                 "goal": round(meta, 2) if meta is not None else None,
                 "actual": round(real, 2) if real is not None else None,
-                "attainmentPct": (round(100 * real / meta, 1)
+                "attainmentPct": (round(100 * real / meta, 2)
                                   if meta and real is not None else None),
                 "sellerGoalSum": round(soma, 2),
                 # A diferença entre a meta da unidade e a soma das individuais
@@ -31145,6 +31145,12 @@ def premio_faixa(valor: float) -> tuple[float, float | None]:
     return PREMIO_FAIXAS_VENDEDOR[-1][1], None
 
 
+def _pct_br(valor: float) -> str:
+    """94.829 → "94,83%". Duas casas: com menos, 94,83% virava "95%" ao lado de
+    um aviso de "abaixo de 95%", e o usuário achava que a regra estava errada."""
+    return f"{valor:.2f}%".replace(".", ",")
+
+
 def premio_degrau(pct: float) -> float:
     if pct < PREMIO_MIN_LIGACOES:
         return 0.0
@@ -31353,14 +31359,14 @@ def premio_vendedor(conn: sqlite3.Connection, cid: int, vendedor: str, comp: str
 
     chaves = [
         {"id": "vendas", "label": "Vendas líquidas" + ("" if fechado else " · projeção"),
-         "ok": pct_vendas >= PREMIO_GATILHO_VENDAS, "value": round(pct_vendas, 1), "unit": "%",
-         "detail": (f"realizado {round(pct_real)}% · gatilho {int(PREMIO_GATILHO_VENDAS)}%" if not fechado
+         "ok": pct_vendas >= PREMIO_GATILHO_VENDAS, "value": round(pct_vendas, 2), "unit": "%",
+         "detail": (f"realizado {_pct_br(pct_real)} · gatilho {int(PREMIO_GATILHO_VENDAS)}%" if not fechado
                     else f"gatilho {int(PREMIO_GATILHO_VENDAS)}%"), "hasGoal": meta_venda > 0},
         {"id": "positivacao", "label": "Positivados da carteira", "ok": positivados >= meta_pos,
          "value": positivados, "goal": meta_pos, "missing": max(0, meta_pos - positivados),
          "noData": sem_dado_pos},
         {"id": "ligacoes", "label": "Ligações ativas válidas", "ok": pct_lig >= PREMIO_MIN_LIGACOES,
-         "value": ligacoes, "goal": meta_lig, "pct": round(pct_lig * 100, 1), "step": round(degrau * 100)},
+         "value": ligacoes, "goal": meta_lig, "pct": round(pct_lig * 100, 2), "step": round(degrau * 100)},
     ]
     destravadas = sum(1 for c in chaves if c["ok"])
     potencial = round(faixa * degrau, 2)
@@ -31373,7 +31379,7 @@ def premio_vendedor(conn: sqlite3.Connection, cid: int, vendedor: str, comp: str
         "nextTierPrize": premio_faixa(prox_limite)[0] if prox_limite else None,
         "step": degrau, "prize": potencial if destravadas == 3 else 0.0, "potential": potencial,
         "revenue": {"realized": round(realizado, 2), "goal": round(meta_venda, 2), "projected": round(projetado, 2),
-                    "pctRealized": round(pct_real, 1), "pctProjected": round(pct_proj, 1)},
+                    "pctRealized": round(pct_real, 2), "pctProjected": round(pct_proj, 2)},
         "streak": seq, "dailyCallGoal": meta_dia,
         "medals": [
             {"id": "positivacao", "label": "Meta de positivação", "badge": str(meta_pos), "won": positivados >= meta_pos},
@@ -31409,7 +31415,7 @@ def premio_meta_unidade(conn: sqlite3.Connection, cid: int, comp: str, unidade: 
     base = real if fechado else proj
     pct = (base / meta * 100) if meta else 0.0
     return {"unit": unidade, "goal": round(meta, 2), "realized": round(real, 2), "projected": round(proj, 2),
-            "pct": round(pct, 1), "pctRealized": round(real / meta * 100, 1) if meta else 0.0,
+            "pct": round(pct, 2), "pctRealized": round(real / meta * 100, 2) if meta else 0.0,
             "missing": round(max(0.0, meta - base), 2), "hit": meta > 0 and base >= meta,
             "people": _premio_pessoas_unidade(conn, cid, unidade), "perPerson": PREMIO_UNIDADE_POR_PESSOA,
             "closed": fechado}
@@ -31588,7 +31594,9 @@ def premio_gerente(conn: sqlite3.Connection, cid: int, unidade: str, comp: str, 
     real = float(linha_u.get("revenueNet") or 0)
     proj = float(linha_u.get("projectedRevenue") or real)
     base_fat = real if fechado else proj
-    pct = base_fat / meta * 100 if meta else 0.0
+    # Duas casas também na REGRA (como já é no vendedor): o número que decide o
+    # gatilho e o multiplicador é exatamente o que aparece na tela.
+    pct = round(base_fat / meta * 100, 2) if meta else 0.0
     markup = linha_u.get("markup")
     markup = float(markup) if markup is not None else None
 
@@ -31632,7 +31640,7 @@ def premio_gerente(conn: sqlite3.Connection, cid: int, unidade: str, comp: str, 
     nota_margem = premio_ger_margem(markup)
     pilares = [
         {"id": "margem", "label": "Margem (markup)", "weight": 50, "score": nota_margem,
-         "detail": ("markup " + f"{markup:.2f}".replace(".", ",") if markup else "sem dado") + " · paga 100% a partir de 1,58"},
+         "detail": ("markup " + f"{markup:.3f}".replace(".", ",") if markup else "sem dado") + " · paga 100% a partir de 1,58"},
         {"id": "ligacoes", "label": "Ligações da equipe", "weight": 15, "score": round(lig_ok / n, 4) if n else 0.0,
          "detail": f"{lig_ok} de {n} vendedores com 100% da meta"},
         {"id": "positivacao", "label": "Positivação da equipe", "weight": 15, "score": round(pos_ok / n, 4) if n else 0.0,
@@ -31652,7 +31660,7 @@ def premio_gerente(conn: sqlite3.Connection, cid: int, unidade: str, comp: str, 
         "unit": unidade, "manager": gerente, "competence": comp, "closed": fechado,
         "simulation": comp < PREMIO_INICIO,
         "sales": {"goal": round(meta, 2), "realized": round(real, 2), "projected": round(proj, 2),
-                  "pct": round(pct, 1), "pctRealized": round(real / meta * 100, 1) if meta else 0.0},
+                  "pct": pct, "pctRealized": round(real / meta * 100, 2) if meta else 0.0},
         "markup": markup, "gates": {"sales": gatilho_venda, "margin": gatilho_margem}, "unlocked": liberado,
         "base": base, "multiplier": mult, "pillarsSum": round(soma, 4), "pillars": pilares,
         "prize": round(base * mult * soma, 2) if liberado else 0.0,
