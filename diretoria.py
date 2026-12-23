@@ -418,15 +418,15 @@ def _alertas(unidades: list[dict[str, Any]], grupo: dict[str, Any], gm: list[dic
     for u in sorted(unidades, key=lambda x: x["resumo"].get("pctRitmo") or 9):
         r = u["resumo"]
         if not u["temMeta"]:
-            out.append({"nivel": "neutral", "texto":
+            out.append({"nivel": "neutral", "unidade": u["unidade"], "texto":
                         f"{u['rotulo']}: sem meta no ano — fica fora do atingimento do grupo."})
             continue
         p = r.get("pctRitmo")
         if p is not None and p < 0.9:
-            out.append({"nivel": "bad", "texto": f"{u['rotulo']}: {_p(p)} da meta até hoje."})
+            out.append({"nivel": "bad", "unidade": u["unidade"], "texto": f"{u['rotulo']}: {_p(p)} da meta até hoje."})
         cd = r.get("crescPorDia")
         if cd is not None and cd < 0:
-            out.append({"nivel": "warn", "texto":
+            out.append({"nivel": "warn", "unidade": u["unidade"], "texto":
                         f"{u['rotulo']}: vende {_p(abs(cd))} MENOS por dia útil que no ano anterior (meses fechados)."})
     fech = [m for m in gm if m["situacao"] == "fechado" and m.get("crescExigido") is not None and m.get("crescDia") is not None]
     if fech:

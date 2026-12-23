@@ -162,3 +162,46 @@ body.v2 .v2-estr input { margin: 0; }
 body.v2 .main { align-content: start; }
 body.v2 .v2-peso { align-self: flex-start; white-space: nowrap; }
 body.v2 .v2-chave-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #174a66; text-decoration: none; border-bottom: 1px dashed #174a66; }
+
+/* ─── V2 · Visão da Diretoria ─────────────────────────────────────────── */
+body.v2 .dir-filtros { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: rgba(244,248,251,.96); backdrop-filter: blur(4px); border: 1px solid #e1e9f0; border-radius: 14px; padding: 10px 12px; }
+body.v2 .dir-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px,100%),1fr)); gap: 12px; }
+body.v2 .dir-kpi { text-align: left; font: inherit; cursor: pointer; background: #fff; border: 1px solid #e1e9f0; border-radius: 16px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 4px; transition: box-shadow .15s, transform .15s; }
+body.v2 .dir-kpi:hover { box-shadow: 0 6px 18px rgba(15,48,68,.1); transform: translateY(-1px); }
+body.v2 .dir-kpi-t { font-size: 13px; color: #5e7384; font-weight: 600; }
+body.v2 .dir-kpi strong { font: 900 30px Nunito, Inter, sans-serif; color: #13293a; }
+body.v2 .dir-kpi-s { font-size: 13px; color: #5e7384; }
+body.v2 .dir-mini { display: flex; flex-wrap: wrap; gap: 8px; }
+body.v2 .dir-mini span { background: #fff; border: 1px solid #e1e9f0; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: #5e7384; }
+body.v2 .dir-mini b { color: #13293a; }
+body.v2 .dir-abas { display: flex; gap: 4px; border-bottom: 2px solid #e1e9f0; scroll-margin-top: 70px; }
+body.v2 .dir-abas button { font: 700 14px Inter, sans-serif; color: #5e7384; background: none; border: none; padding: 10px 16px; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; }
+body.v2 .dir-abas button.on { color: #0f3044; border-bottom-color: #f4c25f; }
+body.v2 .dir-th { cursor: pointer; user-select: none; text-align: right; white-space: nowrap; }
+body.v2 .dir-th:first-child { text-align: left; }
+body.v2 .dir-th.on { color: #0f3044; }
+body.v2 .dir-linha { cursor: pointer; } body.v2 .dir-linha:hover td { background-color: #f4f8fb; }
+body.v2 tr.foco td:first-child, body.v2 .dir-linha.foco td:first-child { box-shadow: inset 4px 0 0 #f4c25f; }
+body.v2 .dir-alerta { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 8px; }
+body.v2 .dir-alerta.click { cursor: pointer; } body.v2 .dir-alerta.click:hover { filter: brightness(.97); }
+body.v2 .dir-gap { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+body.v2 .dir-gap-l { display: grid; grid-template-columns: 190px 1fr 110px 60px; gap: 10px; align-items: center; cursor: pointer; padding: 4px 6px; border-radius: 8px; }
+body.v2 .dir-gap-l:hover, body.v2 .dir-gap-l.foco { background: #f4f8fb; }
+body.v2 .dir-gap-n { font-weight: 700; font-size: 13.5px; }
+body.v2 .dir-gap-bar { background: #eef3f7; border-radius: 6px; height: 16px; overflow: hidden; }
+body.v2 .dir-gap-bar span { display: block; height: 16px; border-radius: 6px; }
+body.v2 .dir-gap-bar .neg { background: #e57373; } body.v2 .dir-gap-bar .pos { background: #57bb8a; }
+body.v2 .dir-gap-v { text-align: right; font-weight: 800; font-size: 13.5px; }
+body.v2 .dir-gap-v.neg, body.v2 .dir-gap-total.neg { color: #b03a2e; } body.v2 .dir-gap-v.pos, body.v2 .dir-gap-total.pos { color: #1e7d5f; }
+body.v2 .dir-gap-total { font: 900 18px Nunito, Inter, sans-serif; white-space: nowrap; }
+body.v2 .dir-heat td { border: 1px solid #fff; }
+body.v2 .dir-heat th.dir-sel { background: #fff3d6; }
+body.v2 .dir-legenda { display: flex; gap: 6px; margin-top: 8px; font-size: 11.5px; }
+body.v2 .dir-legenda span { padding: 2px 10px; border-radius: 6px; }
+body.v2 .dir-drawer-fundo { position: fixed; inset: 0; background: rgba(15,48,68,.25); z-index: 120; display: flex; justify-content: flex-end; }
+body.v2 .dir-drawer { width: min(760px, 96vw); height: 100%; overflow-y: auto; background: #f4f8fb; padding: 20px 22px; box-shadow: -10px 0 30px rgba(15,48,68,.2); }
+body.v2 .dir-dminis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+body.v2 .dir-dmini { background: #fff; border: 1px solid #e1e9f0; border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; }
+body.v2 .dir-dmini span { font-size: 12px; color: #5e7384; } body.v2 .dir-dmini b { font: 900 20px Nunito, Inter, sans-serif; }

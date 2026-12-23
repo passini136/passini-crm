@@ -665,6 +665,8 @@ function confirmacaoFechamentoModal() {
 
 function defaultTabForUser(user) {
   const allowed = allowedTabsForUser(user);
+  // V2: a diretoria entra direto na Visão da Diretoria.
+  if (crmV2() && ["Diretor", "Administrador", "Admin"].includes(user?.role) && !user?.viewAs && allowed.includes("diretoria")) return "diretoria";
   if (layout2027Ativo() && allowed.includes("crm-agenda")) return "crm-agenda";
   if (allowed.includes("mkt-acoes") && !allowed.includes("crm-agenda")) return "mkt-acoes";
   // Primeira aba disponível seguindo a preferência natural de cada perfil
@@ -25877,6 +25879,7 @@ async function loadDiretoria(ano) {
   try {
     const dados = await api(`/api/diretoria/painel?ano=${alvo}`, { timeoutMs: 60000 });
     state.diretoria = { ...state.diretoria, dados, carregando: false };
+    if (state.diretoria.filtro) state.diretoria.filtro.ano = dados.ano;
   } catch (e) {
     state.diretoria = { ...state.diretoria, carregando: false, erro: e.message };
   }
@@ -25985,6 +25988,7 @@ function dirCelulaMetrica(m, metrica) {
 }
 
 function diretoriaView() {
+  if (crmV2()) return diretoriaViewV2();
   if (!papelDiretoria()) {
     return `<div class="panel padded-card">Esta visão é restrita à diretoria.</div>`;
   }
@@ -26509,6 +26513,14 @@ function l27GruposObrigatorios(tem) {
       ]],
     ];
   }
+  // Diretoria: o grupo dela vem PRIMEIRO, acima dos ritos do gerente.
+  if (!l27ModoVendedor() && papelDiretoria() && !state.user?.viewAs) {
+    grupos = [["Diretoria", [
+      { id: "diretoria", title: "Visão da Diretoria", desc: "Meta x realizado, projeção, gap", icon: "🏛️" },
+      { id: "resultados", title: "Painel de Resultados", desc: "Fato, causa e ação", icon: "🎯" },
+      { id: "equipe-metas", title: "Metas", desc: "Unidades e equipes", icon: "🎯" },
+    ]], ...grupos.map(([t, abas]) => [t, abas.filter((a) => !["resultados", "equipe-metas"].includes(a.id))])];
+  }
   return grupos.map(([t, abas]) => [t, abas.filter((a) => tem(a.id))]);
 }
 
@@ -26521,6 +26533,7 @@ const L27_SVG = (() => {
     "crm-clientes": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.9.8 3.1 2.6 3.5 5.4"/>',
     "executivo": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     "resultados": '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
+    "diretoria": '<path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M2 10l10-6 10 6"/>',
     "reunioes": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h10M7 12h6"/>',
     "feedback": '<path d="M4 5h16v11H9l-5 4z"/>',
     "crm-reforco": '<path d="M3 10v4h4l7 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/>',
@@ -28218,5 +28231,491 @@ function registroBuscaClienteHtml() {
         ${estr.map((i) => `
           <div class="v2-linha"><div class="v2-linha-txt"><b>${escapeHtml(i.clientName)}</b></div>
             <div class="v2-linha-acoes"><button class="btn btn-primary btn-sm" onclick="prefillInteractionFromAgenda('${jsAttr(i.clientKey)}','${jsAttr(i.clientName)}')">Registrar</button></div></div>`).join("")}` : ""}
+    </div>`;
+}
+
+// ─── V2 · Visão da Diretoria: filtros, abas, painel lateral e diagnóstico ───
+// Mesmos dados de /api/diretoria/painel. A V1 continua com diretoriaView().
+// Filtros só valem depois do "Aplicar" (o ano recarrega do servidor; período,
+// unidade e base de comparação são recalculados aqui, a partir dos meses).
+const DIR_MESES_ROT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+
+function dirV2State() {
+  const st = state.diretoria || (state.diretoria = {});
+  if (!st.filtro) st.filtro = { ano: st.ano || new Date().getFullYear(), periodo: "ano", unidade: "", comparar: "meta" };
+  if (!st.rascunho) st.rascunho = { ...st.filtro };
+  if (!st.aba) st.aba = "resumo";
+  if (!st.ordem) st.ordem = { col: "pctHoje", dir: 1 };
+  return st;
+}
+
+function dirRascunho(campo, valor) {
+  const st = dirV2State();
+  st.rascunho = { ...st.rascunho, [campo]: campo === "ano" ? Number(valor) : valor };
+  st.pendente = true;
+  requestRender();
+}
+
+function dirAplicar() {
+  const st = dirV2State();
+  const anoMudou = st.rascunho.ano !== (st.dados?.ano ?? st.filtro.ano);
+  st.filtro = { ...st.rascunho };
+  st.pendente = false;
+  if (st.drawer) st.drawer = null;
+  if (anoMudou) loadDiretoria(st.filtro.ano); else requestRender();
+}
+
+function dirIndicesPeriodo(periodo) {
+  if (!periodo || periodo === "ano") return [...Array(12).keys()];
+  if (periodo[0] === "T") { const t = Number(periodo.slice(1)) - 1; return [t * 3, t * 3 + 1, t * 3 + 2]; }
+  if (periodo[0] === "M") return [Number(periodo.slice(1)) - 1];
+  return [...Array(12).keys()];
+}
+
+function dirRotuloPeriodo(periodo, ano) {
+  if (!periodo || periodo === "ano") return `Ano ${ano}`;
+  if (periodo[0] === "T") return `${periodo.slice(1)}º tri/${ano}`;
+  return `${DIR_MESES_ROT[Number(periodo.slice(1)) - 1]}/${ano}`;
+}
+
+/** Somas aditivas de uma unidade num conjunto de meses. */
+function dirSomas(ms, idx) {
+  const z = { meta: 0, real: null, metaHoje: 0, proj: 0, projOk: true, antIgual: 0, realCresc: 0,
+              margNum: 0, devNum: 0, baseMarg: 0, temCorrente: false, temFuturo: false };
+  for (const i of idx) {
+    const m = ms[i]; if (!m) continue;
+    z.meta += m.meta || 0;
+    if (m.situacao === "futuro") { z.temFuturo = true; z.projOk = false; continue; }
+    if (m.realizado !== null && m.realizado !== undefined) {
+      z.real = (z.real || 0) + m.realizado;
+      if (m.margem !== null && m.margem !== undefined) { z.margNum += m.margem * m.realizado; z.baseMarg += m.realizado; }
+      if (m.devolucao !== null && m.devolucao !== undefined) z.devNum += m.devolucao * m.realizado;
+    }
+    if (m.projecao === null || m.projecao === undefined) z.projOk = false; else z.proj += m.projecao;
+    if (m.situacao === "corrente") {
+      z.temCorrente = true;
+      if (m.meta && m.diasUteis) z.metaHoje += m.meta * (m.diasDecorridos || 0) / m.diasUteis;
+      if (m.realDiaAnterior && m.realizado !== null) { z.antIgual += m.realDiaAnterior * (m.diasDecorridos || 0); z.realCresc += m.realizado; }
+    } else {
+      z.metaHoje += m.meta || 0;
+      if (m.realDiaAnterior && m.realizado !== null) { z.antIgual += m.realDiaAnterior * (m.diasUteis || 0); z.realCresc += m.realizado; }
+    }
+  }
+  return z;
+}
+
+function dirSomar(lista) {
+  const t = { meta: 0, real: null, metaHoje: 0, proj: 0, projOk: true, antIgual: 0, realCresc: 0,
+              margNum: 0, devNum: 0, baseMarg: 0, temCorrente: false, temFuturo: false };
+  for (const z of lista) {
+    t.meta += z.meta; if (z.real !== null) t.real = (t.real || 0) + z.real;
+    t.metaHoje += z.metaHoje; t.proj += z.proj; t.projOk = t.projOk && z.projOk;
+    t.antIgual += z.antIgual; t.realCresc += z.realCresc; t.margNum += z.margNum; t.devNum += z.devNum;
+    t.baseMarg += z.baseMarg; t.temCorrente = t.temCorrente || z.temCorrente; t.temFuturo = t.temFuturo || z.temFuturo;
+  }
+  return t;
+}
+
+const dirDiv = (a, b) => (a === null || a === undefined || !b ? null : a / b);
+
+/** Indicadores do recorte. "ano" usa o resumo do servidor (projeção pelo ritmo de 3 meses). */
+function dirIndicadores(z, sm, resumoAno) {
+  if (resumoAno) {
+    const r = resumoAno;
+    return { meta: r.metaAno, real: r.realizadoAno, metaHoje: r.metaAteHoje, proj: r.projecaoAno,
+             cresc: r.crescPorDia, margem: r.margemAno, devolucao: r.devolucaoAno,
+             falta: r.faltaMetaAno, porDia: r.necessarioPorDia, supermeta: r.supermetaAno, sm };
+  }
+  const proj = z.projOk ? z.proj : null;
+  return { meta: z.meta || null, real: z.real, metaHoje: z.metaHoje || null, proj,
+           cresc: z.antIgual ? z.realCresc / z.antIgual - 1 : null,
+           margem: dirDiv(z.margNum, z.baseMarg), devolucao: dirDiv(z.devNum, z.baseMarg),
+           falta: z.meta ? Math.max(z.meta - (proj ?? z.real ?? 0), 0) : null, porDia: null,
+           supermeta: z.meta ? z.meta * (1 + sm) : null, sm, parcial: z.temFuturo };
+}
+
+/** % do recorte contra a base escolhida (meta, supermeta ou ano anterior). */
+function dirContra(k, comparar) {
+  if (comparar === "anterior") return { hoje: k.cresc, proj: k.cresc, rotulo: "ano anterior", cresc: true };
+  const f = comparar === "supermeta" ? 1 + (k.sm || 0) : 1;
+  return { hoje: dirDiv(k.real, k.metaHoje ? k.metaHoje * f : null), proj: dirDiv(k.proj, k.meta ? k.meta * f : null),
+           rotulo: comparar === "supermeta" ? "supermeta" : "meta" };
+}
+
+function dirFarolBase(v, c) { return c.cresc ? dirFarolCresc(v) : dirFarol(v); }
+function dirFmtBase(v, c) { return c.cresc ? dirCresc(v) : dirP(v); }
+
+function dirLinhas(d, f) {
+  const idx = dirIndicesPeriodo(f.periodo);
+  const ano = f.periodo === "ano";
+  const sm = d.supermetaPct || 0;
+  const unidades = (d.unidades || []).map((u) => {
+    const z = dirSomas(u.meses, idx);
+    const k = dirIndicadores(z, sm, ano ? u.resumo : null);
+    return { u, z, k };
+  });
+  const comMeta = unidades.filter((x) => x.u.temMeta);
+  const zg = dirSomar(comMeta.map((x) => x.z));
+  const kg = dirIndicadores(zg, sm, ano ? d.grupo : null);
+  const totalReal = unidades.reduce((s, x) => s + (x.k.real || 0), 0);
+  unidades.forEach((x) => { x.k.peso = dirDiv(x.k.real, totalReal); });
+  return { unidades, grupo: kg, idx };
+}
+
+function dirAbrirUnidade(unidade, mes) {
+  const st = dirV2State();
+  st.drawer = { unidade, mes: mes ?? null, vendedores: null, erro: "" };
+  requestRender();
+  dirCarregarVendedores();
+}
+
+function dirFecharDrawer() { const st = dirV2State(); st.drawer = null; requestRender(); }
+
+async function dirCarregarVendedores() {
+  const st = dirV2State(); const dr = st.drawer; const d = st.dados;
+  if (!dr || !d) return;
+  const idx = dr.mes !== null && dr.mes !== undefined ? [dr.mes] : dirIndicesPeriodo(st.filtro.periodo);
+  const u = (d.unidades || []).find((x) => x.unidade === dr.unidade);
+  const comps = idx.map((i) => u?.meses[i]).filter((m) => m && m.situacao !== "futuro").map((m) => m.competencia);
+  if (!comps.length) { dr.vendedores = []; requestRender(); return; }
+  try {
+    const q = new URLSearchParams({ competenceStart: comps[0], competenceEnd: comps[comps.length - 1], unit: dr.unidade });
+    const r = await api(`/api/dashboard?${q}`, { timeoutMs: 60000 });
+    if (st.drawer !== dr) return;
+    dr.vendedores = (r.sellerRanking || []).filter((v) => Number(v.revenueNet || 0) !== 0 || v.revenueGoal)
+      .sort((a, b) => (b.revenueNet || 0) - (a.revenueNet || 0));
+  } catch (e) { dr.erro = e.message; dr.vendedores = []; }
+  requestRender();
+}
+
+function normalizeUnitJs(u) {
+  return String(u || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z]/g, "");
+}
+
+function dirIrPara(aba, extra) {
+  const st = dirV2State();
+  st.aba = aba;
+  if (extra?.ordem) st.ordem = extra.ordem;
+  if (extra?.metrica) st.metrica = extra.metrica;
+  requestRender();
+  setTimeout(() => document.getElementById("dir-abas")?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+}
+
+function dirOrdenar(col) {
+  const st = dirV2State();
+  st.ordem = st.ordem.col === col ? { col, dir: -st.ordem.dir } : { col, dir: col === "nome" ? 1 : -1 };
+  requestRender();
+}
+
+/** Cor contínua para o mapa de calor: vermelho → âmbar → verde. */
+function dirCalor(v, tipo) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "";
+  let t;
+  if (tipo === "cresc") t = Math.max(0, Math.min(1, (v + 0.15) / 0.3));
+  else t = Math.max(0, Math.min(1, (v - 0.8) / 0.3));
+  const ini = [230, 124, 115], meio = [246, 196, 92], fim = [87, 187, 138];
+  const mix = (a, b, x) => a.map((c, i) => Math.round(c + (b[i] - c) * x));
+  const c = t < 0.5 ? mix(ini, meio, t * 2) : mix(meio, fim, (t - 0.5) * 2);
+  return `background:rgba(${c[0]},${c[1]},${c[2]},0.42)`;
+}
+
+function dirCelulaCalor(m, metrica, onclick) {
+  const base = `style="text-align:right;white-space:nowrap;cursor:pointer;`;
+  if (!m) return "<td></td>";
+  const futuro = m.situacao === "futuro";
+  const marca = m.situacao === "corrente" ? " *" : "";
+  let txt = "–", cor = "";
+  if (metrica === "pct") { const p = m.situacao === "corrente" ? m.pctProjecao : m.pctMeta;
+    if (futuro) txt = m.meta ? dirMi(m.meta) : "–"; else { txt = dirP(p) + marca; cor = dirCalor(p, "pct"); } }
+  else if (metrica === "realizado") txt = futuro ? "–" : dirMi(m.projecao) + marca;
+  else if (metrica === "crescDia") { if (!futuro) { txt = dirCresc(m.crescDia) + marca; cor = dirCalor(m.crescDia, "cresc"); } }
+  else if (metrica === "gap") { if (!futuro && m.projecao != null && m.meta) { const g = m.projecao - m.meta; txt = (g >= 0 ? "+" : "") + dirMi(g) + marca; cor = dirCalor(m.projecao / m.meta, "pct"); } }
+  else if (metrica === "exigido") txt = dirCresc(m.crescExigido);
+  return `<td ${base}${cor}${futuro ? ";color:var(--muted)" : ""}" onclick="${onclick}"
+    title="Meta ${dirR(m.meta)} · Realizado ${dirR(m.realizado)} · Projeção ${dirR(m.projecao)} · Ano anterior ${dirR(m.realizadoAnterior)}">${txt}</td>`;
+}
+
+function dirV2FiltrosHtml(st, d) {
+  const r = st.rascunho;
+  const anoAtual = new Date().getFullYear();
+  const anos = [anoAtual + 1, anoAtual, anoAtual - 1].filter((a) => a >= 2026);
+  const opt = (v, t, atual) => `<option value="${v}" ${String(atual) === String(v) ? "selected" : ""}>${t}</option>`;
+  return `
+    <div class="dir-filtros">
+      <label class="v2-filtro-item"><span>Ano</span><select onchange="dirRascunho('ano', this.value)">${anos.map((a) => opt(a, a, r.ano)).join("")}</select></label>
+      <label class="v2-filtro-item"><span>Período</span><select onchange="dirRascunho('periodo', this.value)">
+        ${opt("ano", "Ano inteiro", r.periodo)}
+        <optgroup label="Trimestre">${[1, 2, 3, 4].map((t) => opt(`T${t}`, `${t}º trimestre`, r.periodo)).join("")}</optgroup>
+        <optgroup label="Mês">${DIR_MESES_ROT.map((m, i) => opt(`M${String(i + 1).padStart(2, "0")}`, m, r.periodo)).join("")}</optgroup>
+      </select></label>
+      <label class="v2-filtro-item"><span>Unidade</span><select onchange="dirRascunho('unidade', this.value)">
+        ${opt("", "Grupo (todas)", r.unidade)}${(d.unidades || []).map((u) => opt(u.unidade, escapeHtml(u.rotulo), r.unidade)).join("")}
+      </select></label>
+      <label class="v2-filtro-item"><span>Comparar com</span><select onchange="dirRascunho('comparar', this.value)">
+        ${opt("meta", "Meta", r.comparar)}${opt("supermeta", "Supermeta", r.comparar)}${opt("anterior", `Ano anterior (${d.anoAnterior})`, r.comparar)}
+      </select></label>
+      <button class="btn btn-primary btn-sm" onclick="dirAplicar()">Aplicar</button>
+      ${st.pendente ? `<span class="text-small" style="color:#9a5b0e;font-weight:700">Filtros alterados — clique em Aplicar</span>` : ""}
+      <span style="flex:1"></span>
+      <button class="btn btn-ghost btn-sm" onclick="loadDiretoria(state.diretoria.filtro.ano)" ${st.carregando ? "disabled" : ""}>${st.carregando ? "Atualizando…" : "↻ Atualizar"}</button>
+      <button class="btn btn-secondary btn-sm" onclick="downloadFile('/api/diretoria/resumo.pdf?ano=${d.ano}')">📄 PDF resumo</button>
+    </div>`;
+}
+
+function dirV2Kpis(k, c, f, d, foco) {
+  const nome = foco ? foco.u.rotulo : "Grupo";
+  const big = (titulo, valor, sub, farol, onclick) => `
+    <button type="button" class="dir-kpi" onclick="${onclick}" ${farol && farol.level !== "neutral" ? `style="border-left:5px solid ${farol.color}"` : ""}>
+      <span class="dir-kpi-t">${titulo}</span>
+      <strong ${farol && farol.level !== "neutral" ? `style="color:${farol.color}"` : ""}>${valor}</strong>
+      <span class="dir-kpi-s">${sub}</span>
+    </button>`;
+  const corrente = (foco ? foco.u.meses : d.grupoMeses || []).find((m) => m.situacao === "corrente");
+  return `
+    <div class="text-small" style="color:var(--muted);font-weight:700;letter-spacing:.05em">${escapeHtml(nome.toUpperCase())} · ${escapeHtml(dirRotuloPeriodo(f.periodo, d.ano).toUpperCase())}${k.parcial ? " · INCLUI MESES FUTUROS (sem projeção)" : ""}</div>
+    <div class="dir-kpis">
+      ${big("Realizado", dirMi(k.real), `${c.cresc ? "vs " + d.anoAnterior : c.rotulo + " até hoje"}: <b>${dirFmtBase(c.hoje, c)}</b>`, dirFarolBase(c.hoje, c), "dirIrPara('unidades',{ordem:{col:'pctHoje',dir:1}})")}
+      ${big("Projeção", dirMi(k.proj), `${c.cresc ? "vs " + d.anoAnterior : "da " + c.rotulo}: <b>${dirFmtBase(c.proj, c)}</b>`, dirFarolBase(c.proj, c), "dirIrPara('unidades',{ordem:{col:'pctProj',dir:1}})")}
+      ${big(`Crescimento vs ${d.anoAnterior}`, dirCresc(k.cresc), "por dia útil, calendário igual", dirFarolCresc(k.cresc), "dirIrPara('mes',{metrica:'crescDia'})")}
+      ${big("Margem bruta", dirP(k.margem), `devolução ${dirP(k.devolucao)}`, null, "dirIrPara('unidades',{ordem:{col:'margem',dir:-1}})")}
+    </div>
+    <div class="dir-mini">
+      <span>Meta <b>${dirMi(k.meta)}</b></span>
+      <span>Falta para a meta <b>${dirMi(k.falta)}</b></span>
+      ${k.porDia ? `<span>Por dia útil restante <b>${dirR(k.porDia)}</b></span>` : ""}
+      <span>Supermeta <b>${dirMi(k.supermeta)}</b> · projeção atinge <b>${dirP(dirDiv(k.proj, k.supermeta))}</b></span>
+      ${corrente && f.periodo === "ano" ? `<span>${corrente.rotulo} em curso <b>${dirP(corrente.pctProjecao)}</b> da meta</span>` : ""}
+    </div>`;
+}
+
+function dirV2Gap(L, f) {
+  const linhas = L.unidades.filter((x) => x.u.temMeta && x.k.meta).map((x) => {
+    const base = x.k.proj ?? x.k.real ?? 0;
+    const alvo = x.k.proj !== null && x.k.proj !== undefined ? x.k.meta : x.k.metaHoje;
+    return { x, dif: base - (alvo || 0) };
+  }).sort((a, b) => a.dif - b.dif);
+  if (!linhas.length) return "";
+  const max = Math.max(...linhas.map((l) => Math.abs(l.dif)), 1);
+  const total = linhas.reduce((s, l) => s + l.dif, 0);
+  return `
+    <div class="table-card">
+      <div class="section-title"><div><h3>De onde vem o que falta</h3>
+        <div class="text-small">Projeção menos meta de cada unidade no recorte. A barra vermelha é o que a unidade deixa de entregar; a verde, o que entrega acima. Clique para abrir a unidade.</div></div>
+        <div class="dir-gap-total ${total < 0 ? "neg" : "pos"}">Grupo: ${total >= 0 ? "+" : ""}${dirMi(total)}</div></div>
+      <div class="dir-gap">
+        ${linhas.map((l) => `
+          <div class="dir-gap-l ${f.unidade === l.x.u.unidade ? "foco" : ""}" onclick="dirAbrirUnidade('${jsAttr(l.x.u.unidade)}')">
+            <span class="dir-gap-n">${escapeHtml(l.x.u.rotulo)}</span>
+            <span class="dir-gap-bar"><span class="${l.dif < 0 ? "neg" : "pos"}" style="width:${Math.max(2, Math.abs(l.dif) / max * 100)}%"></span></span>
+            <span class="dir-gap-v ${l.dif < 0 ? "neg" : "pos"}">${l.dif >= 0 ? "+" : ""}${dirMi(l.dif)}</span>
+            <span class="text-small dir-gap-p">${dirP(l.x.k.meta ? (l.x.k.proj ?? l.x.k.real) / (l.x.k.proj != null ? l.x.k.meta : l.x.k.metaHoje) : null)}</span>
+          </div>`).join("")}
+      </div>
+    </div>`;
+}
+
+function dirV2Alertas(d, f) {
+  const lista = (d.alertas || []).filter((a) => !f.unidade || !a.unidade || a.unidade === f.unidade);
+  if (!lista.length) return "";
+  return `
+    <div class="table-card">
+      <div class="section-title"><div><h3>Pontos de atenção</h3>
+        <div class="text-small">Pauta da reunião. Clique para abrir a unidade.</div></div></div>
+      <div class="stack" style="gap:6px;padding-top:6px">
+        ${lista.map((a) => {
+          const fa = a.nivel === "good" ? dirFarol(1) : a.nivel === "warn" ? dirFarol(0.95) : a.nivel === "bad" ? dirFarol(0.5) : dirFarol(null);
+          return `<div class="dir-alerta ${a.unidade ? "click" : ""}" ${a.unidade ? `onclick="dirAbrirUnidade('${jsAttr(a.unidade)}')"` : ""}
+            style="background:${fa.level === "neutral" ? "#f1f3f4" : fa.bg}">
+            <span style="color:${fa.color};font-weight:800">${fa.icon}</span>
+            <span style="font-size:13px;flex:1">${escapeHtml(a.texto)}</span>
+            ${a.unidade ? `<span class="text-small" style="color:var(--accent);font-weight:700">abrir →</span>` : ""}</div>`;
+        }).join("")}
+      </div>
+    </div>`;
+}
+
+function dirV2Unidades(L, f, d, st) {
+  const ano = f.periodo === "ano";
+  const linhas = L.unidades.map((x) => { const c = dirContra(x.k, f.comparar); return { x, c,
+    v: { nome: x.u.rotulo, meta: x.k.meta, real: x.k.real, pctHoje: x.u.temMeta ? c.hoje : null, proj: x.k.proj,
+         pctProj: x.u.temMeta ? c.proj : null, cresc: x.k.cresc, porDia: x.k.porDia, margem: x.k.margem, peso: x.k.peso } }; });
+  const { col, dir } = st.ordem;
+  linhas.sort((a, b) => {
+    const va = a.v[col], vb = b.v[col];
+    if (col === "nome") return dir * String(va).localeCompare(String(vb));
+    if (va === null || va === undefined) return 1;
+    if (vb === null || vb === undefined) return -1;
+    return dir * (va - vb);
+  });
+  const gc = dirContra(L.grupo, f.comparar);
+  const th = (c, t, dica) => `<th class="dir-th ${col === c ? "on" : ""}" title="${escapeHtml(dica || "Clique para ordenar")}" onclick="dirOrdenar('${c}')">${t}${col === c ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+  const rotBase = f.comparar === "anterior" ? "Cresc." : f.comparar === "supermeta" ? "% supermeta" : "% meta";
+  return `
+    <div class="table-card">
+      <div class="section-title"><div><h3>Unidades — ${escapeHtml(dirRotuloPeriodo(f.periodo, d.ano))}</h3>
+        <div class="text-small">Clique no título da coluna para ordenar e na unidade para abrir o detalhe ao lado.</div></div></div>
+      <div class="table-wrap"><table class="table dir-compact dir-nowrap dir-tab">
+        <thead><tr>
+          ${th("nome", "Unidade")}${th("meta", "Meta")}${th("real", "Realizado")}
+          ${th("pctHoje", `${rotBase} até hoje`, "Realizado ÷ base proporcional até ontem")}
+          ${th("proj", "Projeção", ano ? "Meses fechados + mês atual projetado + futuros no ritmo de 3 meses" : "Fechados + mês atual projetado")}
+          ${th("pctProj", `${rotBase} proj.`)}${th("cresc", `Cresc. vs ${d.anoAnterior}`, "Por dia útil, calendário igual")}
+          ${ano ? th("porDia", "R$/dia p/ meta") : ""}${th("margem", "Margem")}${th("peso", "Peso")}
+        </tr></thead>
+        <tbody>
+          ${linhas.map(({ x, v, c }) => `
+            <tr class="dir-linha ${f.unidade === x.u.unidade ? "foco" : ""}" onclick="dirAbrirUnidade('${jsAttr(x.u.unidade)}')">
+              <td><strong>${escapeHtml(v.nome)}</strong>${x.u.temMeta ? "" : '<div class="text-small" style="color:var(--muted)">implantação · sem meta</div>'}</td>
+              <td style="text-align:right">${x.u.temMeta ? dirMi(v.meta) : "–"}</td>
+              <td style="text-align:right">${dirMi(v.real)}</td>
+              ${x.u.temMeta ? dirCelula(dirFmtBase(v.pctHoje, c), dirFarolBase(v.pctHoje, c)) : "<td></td>"}
+              <td style="text-align:right">${dirMi(v.proj)}</td>
+              ${x.u.temMeta ? dirCelula(dirFmtBase(v.pctProj, c), dirFarolBase(v.pctProj, c)) : "<td></td>"}
+              ${dirCelula(dirCresc(v.cresc), dirFarolCresc(v.cresc))}
+              ${ano ? `<td style="text-align:right">${x.u.temMeta ? dirR(v.porDia) : "–"}</td>` : ""}
+              <td style="text-align:right">${dirP(v.margem)}</td><td style="text-align:right">${dirP(v.peso)}</td>
+            </tr>`).join("")}
+          <tr style="border-top:2px solid var(--line);background:var(--panel-soft)">
+            <td><strong>Grupo</strong><div class="text-small" style="color:var(--muted)">unidades com meta</div></td>
+            <td style="text-align:right"><strong>${dirMi(L.grupo.meta)}</strong></td><td style="text-align:right"><strong>${dirMi(L.grupo.real)}</strong></td>
+            ${dirCelula(dirFmtBase(gc.hoje, gc), dirFarolBase(gc.hoje, gc))}
+            <td style="text-align:right"><strong>${dirMi(L.grupo.proj)}</strong></td>
+            ${dirCelula(dirFmtBase(gc.proj, gc), dirFarolBase(gc.proj, gc))}
+            ${dirCelula(dirCresc(L.grupo.cresc), dirFarolCresc(L.grupo.cresc))}
+            ${ano ? `<td style="text-align:right"><strong>${dirR(L.grupo.porDia)}</strong></td>` : ""}
+            <td style="text-align:right">${dirP(L.grupo.margem)}</td><td></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </div>`;
+}
+
+function dirV2Mes(d, f, st) {
+  const metrica = st.metrica || "pct";
+  const meses = d.grupoMeses || [];
+  const sel = new Set(dirIndicesPeriodo(f.periodo));
+  const corrente = meses.find((m) => m.situacao === "corrente");
+  return `
+    <div class="table-card">
+      <div class="section-title">
+        <div><h3>Mês a mês — mapa de calor</h3>
+          <div class="text-small">${escapeHtml((DIR_METRICAS.find((x) => x.id === metrica) || {}).dica || "")}
+            ${corrente ? " · * mês em curso, projetado pelo ritmo de dias úteis." : ""} Clique numa célula para abrir a unidade naquele mês.</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${DIR_METRICAS.map((x) => `<button class="btn btn-sm ${x.id === metrica ? "btn-primary" : "btn-secondary"}" onclick="dirSet('metrica','${x.id}')">${x.rotulo}</button>`).join("")}
+        </div>
+      </div>
+      <div class="table-wrap"><table class="table dir-compact dir-heat">
+        <thead><tr><th>Unidade</th>${meses.map((m, i) => `<th style="text-align:right" class="${sel.has(i) && f.periodo !== "ano" ? "dir-sel" : ""}">${m.rotulo}</th>`).join("")}</tr></thead>
+        <tbody>
+          ${(d.unidades || []).map((u) => `
+            <tr class="${f.unidade === u.unidade ? "foco" : ""}"><td style="white-space:nowrap;cursor:pointer" onclick="dirAbrirUnidade('${jsAttr(u.unidade)}')"><b>${escapeHtml(u.rotulo)}</b></td>
+              ${u.meses.map((m, i) => dirCelulaCalor(m, metrica, `dirAbrirUnidade('${jsAttr(u.unidade)}', ${i})`)).join("")}</tr>`).join("")}
+          <tr style="border-top:2px solid var(--line);background:var(--panel-soft)"><td><strong>Grupo</strong></td>
+            ${meses.map((m) => dirCelulaCalor(m, metrica, "")).join("")}</tr>
+        </tbody>
+      </table></div>
+      <div class="dir-legenda"><span style="${dirCalor(0.8, "pct")}">abaixo</span><span style="${dirCalor(0.95, "pct")}">perto</span><span style="${dirCalor(1.1, "pct")}">acima</span></div>
+    </div>`;
+}
+
+function dirV2Drawer(d, st, L) {
+  const dr = st.drawer;
+  if (!dr) return "";
+  const x = L.unidades.find((y) => y.u.unidade === dr.unidade);
+  if (!x) return "";
+  const sm = d.supermetaPct || 0;
+  const k = dr.mes !== null && dr.mes !== undefined ? dirIndicadores(dirSomas(x.u.meses, [dr.mes]), sm, null) : x.k;
+  const c = dirContra(k, st.filtro.comparar);
+  const rot = dr.mes !== null && dr.mes !== undefined ? `${DIR_MESES_ROT[dr.mes]}/${d.ano}` : dirRotuloPeriodo(st.filtro.periodo, d.ano);
+  const mini = (t, v, fa) => `<div class="dir-dmini" ${fa && fa.level !== "neutral" ? `style="border-left:4px solid ${fa.color}"` : ""}><span>${t}</span><b ${fa && fa.level !== "neutral" ? `style="color:${fa.color}"` : ""}>${v}</b></div>`;
+  const vend = dr.vendedores;
+  return `
+    <div class="dir-drawer-fundo" onclick="if(event.target===this)dirFecharDrawer()">
+      <aside class="dir-drawer">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+          <div><div class="text-small" style="color:var(--muted);font-weight:700">${escapeHtml(rot.toUpperCase())}</div>
+            <h2 style="margin:2px 0 0">${escapeHtml(x.u.rotulo)}</h2></div>
+          <button class="btn btn-ghost btn-sm" onclick="dirFecharDrawer()">✕ Fechar</button>
+        </div>
+        <div class="dir-dminis">
+          ${mini("Realizado", dirMi(k.real))}
+          ${mini(c.cresc ? `vs ${d.anoAnterior}` : `% ${c.rotulo} até hoje`, dirFmtBase(c.hoje, c), dirFarolBase(c.hoje, c))}
+          ${mini("Projeção", dirMi(k.proj))}
+          ${mini(c.cresc ? "Crescimento" : `% ${c.rotulo} projetado`, dirFmtBase(c.proj, c), dirFarolBase(c.proj, c))}
+          ${mini(`Cresc. vs ${d.anoAnterior}`, dirCresc(k.cresc), dirFarolCresc(k.cresc))}
+          ${mini("Margem", dirP(k.margem))}
+        </div>
+        <h3 style="margin:14px 0 6px">Vendedores no recorte</h3>
+        ${vend === null ? `<div class="text-small">Carregando…</div>` : dr.erro ? `<div class="message error">${escapeHtml(dr.erro)}</div>`
+          : !vend.length ? `<div class="text-small">Sem venda no recorte.</div>` : `
+          <div class="table-wrap"><table class="table dir-compact">
+            <thead><tr><th>Vendedor</th><th style="text-align:right">Realizado</th><th style="text-align:right">Meta</th><th style="text-align:right">% meta</th><th style="text-align:right">% proj.</th></tr></thead>
+            <tbody>${vend.map((v) => `<tr><td>${escapeHtml(v.sellerName)}</td><td style="text-align:right">${dirMi(v.revenueNet)}</td>
+              <td style="text-align:right">${v.revenueGoal ? dirMi(v.revenueGoal) : "–"}</td>
+              ${v.revenueGoal ? dirCelula(dirP((v.goalAttainmentPct || 0) / 100), dirFarol((v.goalAttainmentPct || 0) / 100)) : "<td></td>"}
+              ${v.revenueGoal && v.projectedGoalAttainmentPct != null ? dirCelula(dirP(v.projectedGoalAttainmentPct / 100), dirFarol(v.projectedGoalAttainmentPct / 100)) : "<td></td>"}</tr>`).join("")}</tbody>
+          </table></div>`}
+        <details class="v2-mais" style="margin-top:12px" ${dr.mes !== null && dr.mes !== undefined ? "" : ""}><summary>Detalhe mês a mês (linhas da planilha)</summary>${dirDetalheUnidade(d, x.u.unidade)}</details>
+      </aside>
+    </div>`;
+}
+
+function diretoriaViewV2() {
+  if (!papelDiretoria()) return `<div class="panel padded-card">Esta visão é restrita à diretoria.</div>`;
+  const st = dirV2State();
+  if (!st.dados && !st.carregando && !st.erro) loadDiretoria(st.filtro.ano);
+  if (!st.dados) {
+    return st.erro ? `<div class="panel padded-card" style="color:var(--bad)">Não foi possível carregar: ${escapeHtml(st.erro)}</div>`
+      : `<div class="loader panel">Montando a visão da diretoria…</div>`;
+  }
+  const d = st.dados;
+  const f = st.filtro;
+  const L = dirLinhas(d, f);
+  const foco = f.unidade ? L.unidades.find((x) => x.u.unidade === f.unidade) : null;
+  const k = foco ? foco.k : L.grupo;
+  const c = dirContra(k, f.comparar);
+  const abas = [["resumo", "Resumo"], ["unidades", "Unidades"], ["mes", "Mês a mês"], ["conferencia", "Conferência"]];
+  let corpo = "";
+  if (st.aba === "resumo") corpo = `${dirV2Alertas(d, f)}${dirV2Gap(L, f)}`;
+  else if (st.aba === "unidades") corpo = dirV2Unidades(L, f, d, st);
+  else if (st.aba === "mes") corpo = dirV2Mes(d, f, st);
+  else corpo = dirV2Conferencia(d);
+  return `
+    <div class="stack dir-v2">
+      ${dirV2FiltrosHtml(st, d)}
+      ${st.erro ? `<div class="message error">${escapeHtml(st.erro)}</div>` : ""}
+      ${dirV2Kpis(k, c, f, d, foco)}
+      <div class="dir-abas" id="dir-abas">${abas.map(([id, t]) => `<button class="${st.aba === id ? "on" : ""}" onclick="dirIrPara('${id}')">${t}</button>`).join("")}</div>
+      ${corpo}
+      ${dirV2Drawer(d, st, L)}
+    </div>`;
+}
+
+function dirV2Conferencia(d) {
+  const g = d.grupo || {};
+  const div = d.divergencias || [];
+  return `
+    <div class="table-card">
+      <div class="section-title"><div><h3>Fontes, conferência com a planilha e supermeta</h3></div></div>
+      <div class="stack" style="gap:10px">
+        <div class="text-small">
+          ${Object.entries(d.fontes || {}).map(([kk, v]) => `<div><strong>${escapeHtml(kk)}:</strong> ${escapeHtml(v)}</div>`).join("")}
+          <div style="margin-top:6px">Dados até <strong>${escapeHtml(d.ultimaCompetenciaComDado || "-")}</strong> · grupo sem unidade em implantação no % (sem meta); o realizado total com ela é ${dirMi(g.realizadoTotalComImplantacao)}.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="text-small"><strong>Supermeta (% acima da meta)</strong></label>
+          <input id="dir-supermeta" type="text" value="${(Number(d.supermetaPct || 0) * 100).toFixed(2).replace(".", ",")}" style="width:90px">
+          <button class="btn btn-secondary btn-sm" onclick="salvarSupermetaDiretoria()">Salvar</button>
+        </div>
+        ${div.length ? `
+          <div class="table-wrap"><table class="table" style="font-size:12px">
+            <thead><tr><th>O quê</th><th>Unidade</th><th>Mês</th><th style="text-align:right">CRM</th><th style="text-align:right">Planilha</th><th>Leitura</th></tr></thead>
+            <tbody>${div.map((x) => `<tr><td>${escapeHtml(x.tipo)}</td><td>${escapeHtml(x.unidade)}</td><td>${escapeHtml(x.competencia)}</td>
+              <td style="text-align:right">${x.tipo === "DIAS_UTEIS" ? x.crm : dirR(x.crm)}</td>
+              <td style="text-align:right">${x.tipo === "DIAS_UTEIS" ? x.planilha : dirR(x.planilha)}</td>
+              <td class="text-small">${escapeHtml(x.texto)}</td></tr>`).join("")}</tbody>
+          </table></div>` : '<div class="text-small" style="color:var(--good)">CRM e planilha conferem.</div>'}
+      </div>
     </div>`;
 }
