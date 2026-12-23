@@ -246,6 +246,7 @@ const state = {
       itemCode: "",     // busca por peça comprada (fabricante, interno, GTIN ou referência)
       itemBrand: "",    // comprou da marca
       itemLine: "",     // comprou da linha
+      sortBy: "",       // ordenar por faturamento (vazio = prioridade)
       itemType: "",     // comprou o tipo de peça
       unit: "",
       seller: "",
@@ -1000,6 +1001,7 @@ async function loadCrmClients({ renderAfterLoad = true, reason = "reload", pageA
   if (filters.itemLine) query.set("itemLine", filters.itemLine);
   if (filters.itemType) query.set("itemType", filters.itemType);
   if (filters.creditLimit) query.set("creditLimit", filters.creditLimit);
+  if (filters.sortBy) query.set("sortBy", filters.sortBy);
   // Vendedor vê toda a carteira de uma vez (sem paginação) para agrupar por status
   const isSeller = roleIsSeller();
   query.set("page", isSeller ? "1" : String(state.crm.pagination.page || 1));
@@ -1079,6 +1081,7 @@ async function clearCrmClientFilters() {
     itemType: "",
     unit: "",
     seller: "",
+    sortBy: "",
   };
   state.crm.pagination.page = 1;
   await loadCrmClients({ reason: "filter-change" });
@@ -1241,6 +1244,7 @@ async function exportCrmClientsXLSX() {
     if (filters.itemLine) query.set("itemLine", filters.itemLine);
     if (filters.itemType) query.set("itemType", filters.itemType);
     if (filters.creditLimit) query.set("creditLimit", filters.creditLimit);
+    if (filters.sortBy) query.set("sortBy", filters.sortBy);
     query.set("page", "1");
     query.set("pageSize", "20000");
     // export=1 libera o teto de 100 linhas da tela. Sem isso a planilha saía
@@ -17531,6 +17535,14 @@ function crmFilterToolbar() {
                + campo("itemType", "Comprou o tipo", op.types, "Qualquer tipo");
         })()}
         <div class="field">
+          <label>Ordenar por</label>
+          <select onchange="setCrmClientFilter('sortBy', this.value)">
+            ${[["", "Prioridade (padrão)"], ["MES", "Maior venda no mês"], ["MEDIA", "Maior média (3 meses)"],
+               ["ANO", "Maior em 12 meses"], ["MES_MENOR", "Menor venda no mês"]]
+              .map(([v, t]) => `<option value="${v}" ${(filters.sortBy || "") === v ? "selected" : ""}>${t}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
           <label>Por página</label>
           <select onchange="setCrmClientPageSize(this.value)">
             <option value="25" ${pagination.pageSize === 25 ? "selected" : ""}>25</option>
@@ -18644,6 +18656,7 @@ function crmClientsView() {
                     </td>
                     <td>
                       ${crmPurchaseBadge(item.currentRevenue)} ${crmGrowthBadge(item.growthPct)}
+                      ${state.crm.crmClientFilters?.sortBy ? `<div class="text-small" style="color:var(--muted)">média ${currency(item.averageRevenue || 0)} · 12m ${currency(item.revenue12m || 0)}</div>` : ""}
                       ${item.primaryReason ? `<div class="text-small" style="color:var(--muted)">${escapeHtml(item.primaryReason)}</div>` : ""}
                     </td>
                     <td>

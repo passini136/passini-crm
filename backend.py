@@ -6857,6 +6857,8 @@ def build_filters_from_query(query: dict[str, list[str]]) -> dict[str, str | Non
         "search": normalize_whitespace(query.get("search", [None])[0]),
         # Recorte por limite de crédito: com, sem, ou já acima do limite no mês
         "creditLimit": normalize_upper(query.get("creditLimit", [None])[0]),
+        # Ordenação da carteira: "" = prioridade (padrão), MES, MEDIA, ANO, MES_MENOR
+        "sortBy": normalize_upper(query.get("sortBy", [None])[0]),
         # Carteira coberta que o vendedor pediu para enxergar (cobertura de férias)
         "coverage_of": normalize_whitespace(query.get("coverageOf", [None])[0]),
     }
@@ -20370,6 +20372,41 @@ def item_purchase_details(
     return detalhes
 
 
+CARTEIRA_ORDENS = {
+    "MES": ("currentRevenue", True),
+    "MEDIA": ("averageRevenue", True),
+    "ANO": ("revenue12m", True),
+    "MES_MENOR": ("currentRevenue", False),
+}
+
+
+def ordenar_carteira_por_faturamento(rows: list[dict[str, Any]], ordem: str) -> list[dict[str, Any]]:
+    """Maior faturamento primeiro (no mês, média de 3 meses ou 12 meses).
+
+    Sem ordem escolhida, mantém a prioridade da carteira (inativo primeiro,
+    classe etc.). Empate desempata pelo nome, para a página não "pular".
+    """
+    campo, desc = CARTEIRA_ORDENS.get(normalize_upper(ordem), (None, True))
+    if not campo:
+        return rows
+    return sorted(rows, key=lambda r: ((-1 if desc else 1) * float(r.get(campo) or 0),
+                                       normalize_upper(r.get("clientName"))))
+
+
+def faturamento_12m_por_cliente(conn: sqlite3.Connection, company_id: int) -> dict[str, float]:
+    ultima = crm_summary_latest_competence(conn, company_id)
+    if not ultima:
+        return {}
+    inicio = shift_competence(ultima, -11)
+    out: dict[str, float] = {}
+    for r in conn.execute(
+            "SELECT client_code, SUM(net_value) AS v FROM crm_client_summary WHERE company_id = ? "
+            "AND competence BETWEEN ? AND ? GROUP BY client_code", (company_id, inicio, ultima)).fetchall():
+        k = normalize_client_key(r["client_code"])
+        out[k] = out.get(k, 0.0) + float(r["v"] or 0)
+    return out
+
+
 def sort_by_search_relevance(
     rows: list[dict[str, Any]], termo: str
 ) -> list[dict[str, Any]]:
@@ -20493,6 +20530,13 @@ def query_crm_clients_page(
         item_buyers = compradores if item_buyers is None else (item_buyers & compradores)
 
     filtered_rows = filter_crm_client_rows(all_rows, filters, item_buyers)
+    # Faturamento dos últimos 12 meses (inclui o mês corrente), por código.
+    fat12 = faturamento_12m_por_cliente(conn, company_id)
+    for _r in filtered_rows:
+        _r["revenue12m"] = round(fat12.get(normalize_client_key(_r.get("clientKey")), 0.0), 2)
+    filtered_rows = ordenar_carteira_por_faturamento(filtered_rows, filters.get("sortBy") or "")
+    # Depois do faturamento: com busca, o código exato continua na frente
+    # (a ordenação é estável, então o resto mantém a ordem por faturamento).
     filtered_rows = sort_by_search_relevance(filtered_rows, filters.get("search") or "")
     total = len(filtered_rows)
     teto = CRM_EXPORT_MAX if export else CRM_PAGE_MAX
