@@ -24492,6 +24492,7 @@ async function cotLoad() {
     s.data = await api(`/api/crm/quotes?${cotQs()}`);
     s.erro = "";
     await cotLoadCarteira(false);
+    if (!s.data.isSeller && s.resumo) cotLoadResumo();   // no topo, não pode ficar velho
     if (s.data.canRelease && !s.releases) await cotLoadReleases(false);
   } catch (e) {
     s.erro = e.message;
@@ -24578,6 +24579,7 @@ async function cotAcao(chave, url, body, aviso, depois) {
     // Só recarrega as encerradas se a seção já estiver aberta: fechada, ela
     // não mostra nada e o pedido seria uma ida ao servidor a cada clique.
     if (s.encerradas) cotLoadEncerradas();
+    if (!s.data.isSeller && s.resumo) cotLoadResumo();
     if (aviso) cotAviso(typeof aviso === "function" ? aviso(resposta) : aviso);
     if (depois) depois(resposta);
   } catch (e) {
@@ -24601,18 +24603,25 @@ async function cotLoadResumo(ajuste) {
   // Carrega SÓ quando a seção é aberta. É um resumo de consulta, não a tela
   // de trabalho — somá-lo ao carregamento inicial atrasaria o que o vendedor
   // usa a cada atendimento.
+  // (Para o gestor a seção já nasce aberta, no topo da tela.)
   Object.assign(s, ajuste || {});
-  if (s.resumoCarregando) return;
+  // Pedido numerado: trocar de vendedor ou de dia no meio de uma consulta não
+  // pode deixar a resposta antiga na tela.
+  const pedido = (s._pedidoResumo = (s._pedidoResumo || 0) + 1);
   s.resumoCarregando = true;
   try {
     const q = new URLSearchParams();
     if (s.resumoDia) q.set("dia", s.resumoDia);
     if (s.resumoDias) q.set("dias", String(s.resumoDias));
     if (!s.data?.isSeller && s.seller) q.set("seller", s.seller);
-    s.resumo = await api(`/api/crm/quotes/summary?${q}`);
+    const r = await api(`/api/crm/quotes/summary?${q}`);
+    if (pedido !== s._pedidoResumo) return;
+    s.resumo = r;
   } catch (e) {
+    if (pedido !== s._pedidoResumo) return;
     s.resumo = { erro: e.message };
   } finally {
+    if (pedido !== s._pedidoResumo) return;
     s.resumoCarregando = false;
     const el = document.getElementById("cot-resumo");
     if (el) el.innerHTML = cotResumoHtml();
@@ -24700,8 +24709,8 @@ function cotResumoHtml() {
         ${(r.porVendedor || []).length} vendedor(es) com cotação neste dia
         · clique no vendedor ou num número para ver as cotações
       </span>
-      ${(r.porVendedor || []).length ? `<button class="btn btn-ghost btn-sm"
-        onclick="cotAbrirDetalhe('', '')">🔎 Ver todas / buscar cliente</button>` : ""}
+      <button class="btn btn-ghost btn-sm"
+        onclick="cotAbrirDetalhe('', '')">🔎 Ver todas / buscar cliente ou peça</button>
     </div>
     <table class="table" style="margin:0">${cabecalho}
       <tbody>${(r.porVendedor || []).map((x) => linha(
@@ -24729,7 +24738,7 @@ function cotAbrirDetalhe(seller, situacao) {
   const s = cotState();
   const dia = s.resumo?.dia || s.resumo?.hoje || "";
   s.detF = { seller: seller || "", situacao: situacao || "", de: dia, ate: dia,
-             q: s.detF?.q || "" };
+             q: s.detF?.q || "", peca: s.detF?.peca || "" };
   s.detAberto = true;
   s.detR = null;
   const el = document.getElementById("cot-resumo-det");
@@ -24746,12 +24755,20 @@ function cotFecharDetalhe() {
   if (el) el.innerHTML = "";
 }
 
+/** Abrir/fechar a seção do resumo. No gestor ela já vem aberta, e cada
+ *  redesenho da tela dispara o toggle: só busca se ainda não tem o resumo. */
+function cotResumoToggle(aberto) {
+  const s = cotState();
+  s.resumoAberto = aberto;
+  if (aberto && !s.resumo && !s.resumoCarregando) cotLoadResumo();
+}
+
 function cotDetFiltro(campo, valor) {
   const s = cotState();
   s.detF = { ...(s.detF || {}), [campo]: valor };
   clearTimeout(cotDetTimer);
   // Digitação espera o usuário parar; select e data respondem na hora.
-  cotDetTimer = setTimeout(() => cotLoadDetalhe(), campo === "q" ? 400 : 0);
+  cotDetTimer = setTimeout(() => cotLoadDetalhe(), campo === "q" || campo === "peca" ? 400 : 0);
 }
 let cotDetTimer = null;
 
@@ -24767,7 +24784,7 @@ async function cotLoadDetalhe() {
   pintar();
   try {
     const q = new URLSearchParams();
-    ["seller", "situacao", "de", "ate", "q"].forEach((k) => { if (f[k]) q.set(k, f[k]); });
+    ["seller", "situacao", "de", "ate", "q", "peca"].forEach((k) => { if (f[k]) q.set(k, f[k]); });
     const r = await api(`/api/crm/quotes/detail?${q}`);
     if (pedido !== s._pedidoDet) return;
     s.detR = r;
@@ -24810,6 +24827,9 @@ function cotDetPainelHtml() {
         <input type="search" class="cot-det-busca" autocomplete="off"
                placeholder="Buscar cliente por nome ou código"
                value="${escapeHtml(f.q || "")}" oninput="cotDetFiltro('q', this.value)">
+        <input type="search" class="cot-det-busca" autocomplete="off"
+               placeholder="Buscar peça / anotação"
+               value="${escapeHtml(f.peca || "")}" oninput="cotDetFiltro('peca', this.value)">
       </div>
       <div id="cot-det-res">${cotDetResHtml()}</div>
     </div>`;
@@ -24836,7 +24856,8 @@ function cotDetResHtml() {
     ? `<div class="cot-enc-motivos">Motivos de perda: ${r.reasons.map((m) =>
         `<span>${escapeHtml(m.label)} <b>${m.total}</b></span>`).join("")}</div>` : "";
   if (!r.quotes.length) {
-    return `${placar}${motivos}<div class="cot-vazio">Nenhuma cotação com esses filtros.</div>`;
+    return `${placar}${motivos}<div class="cot-vazio">Nenhuma cotação com esses filtros${
+      r.q || r.peca ? ` entre ${cotDataBR(r.de)} e ${cotDataBR(r.ate)}. Para procurar em mais dias, mude as datas acima` : ""}.</div>`;
   }
   const situacao = (q) => q.status === "FECHOU"
     ? `<span class="cot-tag cot-tag-sim">✔ Fechou</span>`
@@ -25396,6 +25417,14 @@ function cotacoesView() {
         <div id="cot-placar">${cotPlacarHtml()}</div>
         <div id="cot-aviso" class="cot-aviso" role="status" aria-live="polite"></div>
       </div>
+      ${/* Gestor: o resumo vem primeiro e aberto — é o que ele consulta. O
+            vendedor continua com o dele no fim, fechado. */""}
+      ${d.isSeller ? "" : `
+      <details class="table-card cot-bloco" ${s.resumoAberto === false ? "" : "open"}
+               ontoggle="cotResumoToggle(this.open)">
+        <summary>Resumo do dia por vendedor</summary>
+        <div id="cot-resumo">${cotResumoHtml()}</div>
+      </details>`}
       <section class="table-card cot-bloco">
         <h3>Cotações abertas <span class="text-small">feche com venda ou motivo até amanhã</span></h3>
         <div id="cot-abertas">${cotAbertasHtml()}</div>
@@ -25420,10 +25449,11 @@ function cotacoesView() {
           <div id="cot-carteira">${cotCarteiraHtml()}</div>
         </details>
       </section>
+      ${d.isSeller ? `
       <details class="table-card cot-bloco" ontoggle="if(this.open) cotLoadResumo()">
-        <summary>${d.isSeller ? "Meu resumo por dia" : "Resumo do dia por vendedor"}</summary>
+        <summary>Meu resumo por dia</summary>
         <div id="cot-resumo">${cotResumoHtml()}</div>
-      </details>
+      </details>` : ""}
       <details class="table-card cot-bloco"
                ontoggle="if(this.open && !cotState().encerradas) cotLoadEncerradas()">
         <summary>Encerradas <span class="text-small">fechadas e perdidas, por período</span></summary>

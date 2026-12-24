@@ -29701,8 +29701,8 @@ def detalhe_cotacoes(
     do resumo — pelo dia da cotação (quoted_at), não do desfecho — para que o
     número clicado e a lista que abre sejam sempre o mesmo conjunto.
 
-    Filtros: período (de/até), vendedor, situação e busca por cliente (nome ou
-    código). Vendedor só enxerga as próprias, como no resto do módulo.
+    Filtros: período (de/até), vendedor, situação, busca por cliente (nome ou
+    código) e busca por peça/anotação (item_hint). Vendedor só enxerga as próprias, como no resto do módulo.
     """
     hoje_d = today_in_brazil()
     cid = user["company_id"]
@@ -29722,6 +29722,7 @@ def detalhe_cotacoes(
 
     vendedor = "" if ctx["proprio"] else normalize_whitespace(params.get("seller"))
     busca = normalize_whitespace(params.get("q"))
+    peca = normalize_whitespace(params.get("peca"))
 
     situacao = normalize_whitespace(params.get("situacao")).upper()
     condicoes = {
@@ -29732,16 +29733,20 @@ def detalhe_cotacoes(
     }
     # Os totais ignoram a situação (mostram o dia inteiro do recorte); a lista
     # respeita. Assim o gestor vê "5 perdidas de 36" e não "5 de 5".
-    # Ordem dos parâmetros = ordem dos ? na string: escopo, datas, busca.
+    # Ordem dos parâmetros = ordem dos ? na string: escopo, datas, cliente, peça.
     # Fora de ordem a consulta volta vazia sem erro nenhum.
     f_escopo, a_escopo = _cotacao_filtro(ctx, vendedor, conn, cid)
     # Acento dos dois lados: o cadastro tem "JOAO" e o gestor digita "João".
     # sem_acento por linha é caro, mas aqui só roda nas cotações do período.
     a_busca = [f"%{sql_sem_acento(busca)}%", f"%{busca}%"] if busca else []
+    # Peça: cada palavra em qualquer ordem. A anotação é texto livre — quem
+    # escreveu "bomba d'água Gol" tem de aparecer para quem busca "gol bomba".
+    a_peca = [f"%{sql_sem_acento(p)}%" for p in peca.split()]
     base_sql = (f"FROM crm_quotes WHERE company_id = ? {f_escopo} "
                 f"AND substr(quoted_at, 1, 10) BETWEEN ? AND ? "
-                + (" AND (sem_acento(client_name) LIKE ? OR client_key LIKE ?)" if busca else ""))
-    base_args = [cid, *a_escopo, de, ate, *a_busca]
+                + (" AND (sem_acento(client_name) LIKE ? OR client_key LIKE ?)" if busca else "")
+                + " AND sem_acento(COALESCE(item_hint, '')) LIKE ?" * len(a_peca))
+    base_args = [cid, *a_escopo, de, ate, *a_busca, *a_peca]
 
     t = conn.execute(
         f"""SELECT COUNT(*) total, SUM(status = 'FECHOU') fechou,
@@ -29770,7 +29775,7 @@ def detalhe_cotacoes(
 
     return {
         "de": de, "ate": ate, "hoje": hoje,
-        "seller": vendedor, "q": busca,
+        "seller": vendedor, "q": busca, "peca": peca,
         "situacao": situacao if situacao in condicoes else "",
         "quotes": itens, "truncated": len(rows) > LIMITE, "limit": LIMITE,
         "total": int(t["total"] or 0), "closed": fechou, "lost": perdeu,
